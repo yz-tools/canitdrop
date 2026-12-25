@@ -36,10 +36,11 @@ jobs:
       - name: Get the file that people download
         run: |
           gh release download --pattern canitdrop.jar --dir "my downloads"
-          shasum -a 256 "my downloads/canitdrop.jar"
+          cd "my downloads"
+          sha256sum canitdrop.jar || shasum -a 256 canitdrop.jar # not every computer has the first one
           # A Mac puts a mark on files from the internet. The tool has to start with that mark too.
           if [ $RUNNER_OS = macOS ]; then
-            xattr -w com.apple.quarantine "0081;00000000;Safari;" "my downloads/canitdrop.jar"
+            xattr -w com.apple.quarantine "0081;00000000;Safari;" canitdrop.jar
           fi
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,7 +107,7 @@ jobs:
             case $RUNNER_OS in
               Linux) script --quiet --echo always --command "$*" /dev/null ;;
               Windows) winpty -Xallow-non-tty -Xplain "$@" 2> /dev/null ;;
-              macOS) script -q /dev/null "$@" ;;
+              macOS) LC_ALL=en_US.UTF-8 script -q /dev/null "$@" ;; # this setting is normal in the Terminal of a Mac
             esac
           }
 
@@ -144,6 +145,8 @@ jobs:
           }
 
           # ---- 3. The tests, with the file that people download ----
+          # A normal window on Windows cannot show Chinese letters. Then the tool should say that it leaves a table out.
+          [ $RUNNER_OS = Windows ] && letters="Not in the list: 1 table" || letters="Practice_Shop.商品"
           cd "my downloads"
           for version in 17 21 25; do
             use_java $version
@@ -156,7 +159,7 @@ jobs:
               "or press Enter to skip:" 1,2 "Name for the new account" "" \
               "or press Enter to stop:" y "Admin user [root]:" "" "Password (hidden" "$password"
             check "an AI that can change data, and the other accounts" 0 \
-              "[DANGER] Your AI can change and delete data." "[DANGER] website" "What to do now"
+              "[DANGER] Your AI can change and delete data." "$letters" "[DANGER] website" "What to do now"
 
             # The tool also wrote commands for a safer login. Use them, and then check that login.
             tr -d '\r' < screen | grep -E "^(CREATE USER|GRANT SELECT ON) " > commands.sql
