@@ -70,8 +70,9 @@ INFO is not a promise that everything is safe.
 - The tool only checks the login that you type. If your AI can find another login, for example in a file on your computer, it can use that one too.
 - In rare cases it does not see a right that comes from a second account with the same name.
 - It does not see if reading a view (a saved question) writes a file on the database computer.
-- From version 13.1, MariaDB can also take a right away with DENY. The tool does not count that, so then its answer can be too strict.
-- It is tested on Windows, Linux and a Mac, with Java 17, 21, 25 and 26. The databases in those tests were MySQL 8.0 and 8.4, and MariaDB 10.4, 10.6, 10.11, 11.4, 11.8, 12.3 and 13.1 (not every combination). Other versions are not tested.
+- It cannot log in with `sha256_password`, an old way to log in that some MySQL accounts have.
+- A database can also take a right away: MariaDB with DENY (from version 13.1), and MySQL with the setting `partial_revokes`. The tool does not count that, so then its answer can be too strict.
+- It is tested on Windows, Linux and a Mac, with Java 17, 21, 25 and 26. The databases in those tests were MySQL 5.7, 8.0, 8.4, 9.7 and 26.10, and MariaDB 10.4, 10.6, 10.11, 11.4, 11.8, 12.3 and 13.1 (not every combination). Other versions are not tested.
 - It does not work with other databases, such as PostgreSQL, SQL Server or SQLite.
 
 So always keep a good backup.
