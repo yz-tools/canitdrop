@@ -1,0 +1,150 @@
+# Tests the tool with several versions of MySQL, on Linux computers of GitHub.
+# To start it: open the Actions tab of this page, click "Test MySQL" on the left, and then "Run workflow".
+name: Test MySQL
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read # the tests can read this page, and change nothing
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false # a problem with one version does not stop the others
+      matrix:
+        version: ["5.7", "8.0", "8.4", "9.7", "26.10"]
+    name: MySQL ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10 # a test that hangs must not use up the free minutes
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, made by GitHub
+        with:
+          persist-credentials: false
+
+      - name: Test it with many practice accounts
+        run: |
+          # ---- 1. Two practice databases, one for each test. They only exist here, and only for a few minutes. ----
+          # Each one is a new installation. At first the account root has no password. This gives it one.
+          export PRACTICE_ROOT_PASSWORD="Practice-$RANDOM$RANDOM$RANDOM"
+          # Only this computer can use them, and they do not wait for the disk, so the test is faster.
+          # The last option is for old accounts: version 8.4 can still let them in, but that is off from the start.
+          # (loose means: skip this option if you do not know it.)
+          options="--bind-address=127.0.0.1 --innodb-flush-log-at-trx-commit=0 --sync-binlog=0"
+          options="$options --loose-mysqlx=OFF --loose-mysql-native-password=ON"
+          client() {
+            docker exec practice-$1 mysql --no-defaults --host=127.0.0.1 --port=$1 --user=root "${@:2}"
+          }
+          for port in 3311 3312; do
+            docker run --detach --name practice-$port --network host --add-host another-computer:127.0.0.2 \
+              --entrypoint bash mysql:${{ matrix.version }} -c "
+              mysqld --no-defaults --user=mysql --datadir=/var/lib/mysql --initialize-insecure &&
+              exec mysqld --no-defaults --user=mysql --datadir=/var/lib/mysql --port=$port $options"
+          done
+          for port in 3311 3312; do
+            for i in {1..60}; do client $port --execute="SELECT VERSION()" > /dev/null 2>&1 && break; sleep 1; done
+            client $port --execute="ALTER USER root@localhost IDENTIFIED BY '$PRACTICE_ROOT_PASSWORD'" ||
+              { docker logs practice-$port; exit 1; }
+          done
+
+          # ---- Temporary: a look at what is different in this version ----
+          password="$PRACTICE_ROOT_PASSWORD"
+          look() {
+            docker exec --interactive practice-3311 mysql --no-defaults --host=127.0.0.1 --port=3311 \
+              --user=$1 --password="$password" --force --table --verbose 2>&1 || true
+          }
+          new=0; case ${{ matrix.version }} in 9.7|26.10) new=1 ;; esac
+          {
+            look root <<SQL
+              SELECT VERSION(), @@version_comment;
+              SELECT user, host, plugin, account_locked FROM mysql.user;
+              SELECT plugin_name, plugin_status FROM information_schema.plugins WHERE plugin_type = 'AUTHENTICATION';
+              SELECT table_name FROM information_schema.tables WHERE table_schema = 'mysql';
+              SELECT table_type, COUNT(*) FROM information_schema.tables GROUP BY table_type;
+              SELECT routine_schema, security_type, COUNT(*) FROM information_schema.routines GROUP BY routine_schema, security_type;
+              SHOW GRANTS;
+              CREATE USER 'look''s'@localhost;
+              SHOW GRANTS FOR 'look''s'@localhost;
+              DROP USER 'look''s'@localhost;
+          SQL
+            if [ $new = 1 ]; then
+              look root <<SQL
+                CREATE DATABASE look;
+                CREATE TABLE look.products (id INT PRIMARY KEY, name VARCHAR(50));
+                INSERT INTO look.products VALUES (1, 'pen'), (2, 'book');
+                CREATE OR REPLACE JSON DUALITY VIEW look.cards AS
+                  SELECT JSON_DUALITY_OBJECT(WITH (INSERT, UPDATE, DELETE) '_id': id, 'name': name) FROM look.products;
+                CREATE OR REPLACE JSON DUALITY VIEW look.fixed_cards AS
+                  SELECT JSON_DUALITY_OBJECT('_id': id, 'name': name) FROM look.products;
+                SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = 'look';
+                SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'look';
+                CREATE LIBRARY look.tools LANGUAGE JAVASCRIPT AS 'export function one() { return 1 }';
+                CREATE USER look_nothing@localhost IDENTIFIED BY '$password';
+                CREATE USER look_select@localhost IDENTIFIED BY '$password';
+                CREATE USER look_insert@localhost IDENTIFIED BY '$password';
+                CREATE USER look_update@localhost IDENTIFIED BY '$password';
+                CREATE USER look_delete@localhost IDENTIFIED BY '$password';
+                GRANT CREATE TEMPORARY TABLES ON look.* TO look_nothing@localhost;
+                GRANT SELECT ON look.* TO look_select@localhost;
+                GRANT INSERT ON look.cards TO look_insert@localhost;
+                GRANT UPDATE ON look.cards TO look_update@localhost;
+                GRANT DELETE ON look.cards TO look_delete@localhost;
+                GRANT EXECUTE ON LIBRARY look.tools TO look_nothing@localhost;
+                SHOW GRANTS FOR look_nothing@localhost;
+                CREATE USER look_old@localhost;
+                UPDATE mysql.user SET plugin = 'mysql_native_password' WHERE user = 'look_old';
+                FLUSH PRIVILEGES;
+                ALTER USER look_old@localhost IDENTIFIED BY '$password';
+          SQL
+              for user in look_nothing look_select look_insert look_update look_delete; do
+                for table in products cards fixed_cards; do
+                  echo "######## $user, $table"
+                  look $user <<SQL
+                    SET SESSION TRANSACTION READ ONLY;
+                    PREPARE question FROM 'SELECT 1 FROM look.$table';
+                    PREPARE question FROM 'INSERT INTO look.$table () VALUES ()';
+                    PREPARE question FROM 'DELETE FROM look.$table';
+                    PREPARE question FROM 'UPDATE look.$table SET data = NULL';
+                    SET SESSION TRANSACTION READ WRITE;
+                    SET autocommit = 0;
+                    INSERT INTO look.$table VALUES ('{"_id": 1, "name": "new"}');
+                    INSERT INTO look.$table VALUES ('{"_id": 9, "name": "new"}');
+                    UPDATE look.$table SET data = '{"_id": 1, "name": "new"}';
+                    UPDATE look.$table SET data = '{"_id": 1, "name": "new"}' WHERE JSON_EXTRACT(data, '$._id') = 1;
+                    DELETE FROM look.$table;
+                    ROLLBACK;
+          SQL
+                done
+              done
+              look root <<SQL
+                SELECT * FROM look.products;
+                DROP USER look_nothing@localhost, look_select@localhost, look_insert@localhost, look_update@localhost;
+                DROP USER look_delete@localhost, look_old@localhost;
+                DROP DATABASE look;
+          SQL
+            fi
+          } > look.txt
+          echo "::group::look"
+          sed "s/$PRACTICE_ROOT_PASSWORD/.../g" look.txt
+          echo "::endgroup::"
+
+          # ---- 2. Make the tool and the tests from the code on this page ----
+          java MakeOneFile.java
+          mkdir classes
+          javac -cp canitdrop.jar -d classes test/*.java
+
+          # ---- 3. Both tests at the same time ----
+          java -cp canitdrop.jar:classes OtherAccountsTest 3311 test/other-accounts.txt > other.txt 2>&1 &
+          java -cp canitdrop.jar:classes AiLoginTest 3312 test/practice-accounts.txt > ai.txt 2>&1 || true
+          wait || true
+          for test in other ai; do
+            echo "::group::$test: $(tail -1 $test.txt)"
+            cat $test.txt
+            echo "::endgroup::"
+            echo "- $test: $(tail -1 $test.txt)" >> "$GITHUB_STEP_SUMMARY"
+          done
+          [ "$(cat other.txt ai.txt | grep -c "^ALL RIGHT")" = 2 ]
