@@ -1,0 +1,58 @@
+# The practice accounts for OtherAccountsTest.java. Each line has five parts:
+#
+#   what check 1 should say | what check 2 should say | what check 3 should say | the account | the commands that make it
+#
+# Check 1 looks for accounts without a password, check 2 for too much access, and check 3 for logins from elsewhere.
+# A - means that the check should say nothing about this account.
+# ME is the account, SECRET is its password, and HERE is the name of the computer.
+# A number such as 10.5+ in front means: only in this version of MariaDB, and in newer ones.
+
+# A new installation of MariaDB on Linux has these accounts already.
+-      | INFO    | -       | 'root'@'localhost'                 |
+-      | INFO    | -       | 'mysql'@'localhost'                |
+DANGER | -       | -       | ''@'localhost'                     |
+DANGER | -       | -       | ''@'HERE'                          |
+
+# With and without a password
+DANGER | -       | -       | 'empty'@'localhost'                | CREATE USER ME
+DANGER | -       | -       | 'empty_anywhere'@'%'               | CREATE USER ME
+DANGER | -       | -       | 'o''brien'@'%'                     | CREATE USER ME
+-      | -       | -       | 'empty_locked'@'localhost'         | CREATE USER ME ACCOUNT LOCK
+-      | -       | -       | 'password'@'localhost'             | CREATE USER ME IDENTIFIED BY 'SECRET'
+
+# Other ways to log in. The database trusts the computer, or it uses a newer kind of password.
+-      | -       | -       | 'socket'@'localhost'               | CREATE USER ME IDENTIFIED VIA unix_socket
+-      | -       | -       | 'socket_or_password'@'localhost'   | CREATE USER ME IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('SECRET')
+DANGER | -       | -       | 'socket_or_empty'@'localhost'      | CREATE USER ME IDENTIFIED VIA unix_socket OR mysql_native_password
+-      | -       | -       | 'impossible'@'localhost'           | CREATE USER ME IDENTIFIED VIA mysql_native_password USING 'invalid'
+-      | -       | -       | 'ed25519'@'localhost'              | INSTALL SONAME 'auth_ed25519'; CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('SECRET')
+DANGER | -       | -       | 'ed25519_empty'@'localhost'        | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('')
+11.6+ -      | - | -      | 'parsec'@'localhost'               | INSTALL SONAME 'auth_parsec'; CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('SECRET')
+11.6+ DANGER | - | -      | 'parsec_empty'@'localhost'         | CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('')
+
+# Too much access
+-      | DANGER  | -       | 'can_super'@'localhost'            | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SUPER ON *.* TO ME
+-      | DANGER  | -       | 'can_make_accounts'@'localhost'    | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT CREATE USER ON *.* TO ME
+-      | DANGER  | -       | 'can_use_files'@'localhost'        | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT FILE ON *.* TO ME
+-      | DANGER  | -       | 'can_share'@'localhost'            | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SELECT ON *.* TO ME WITH GRANT OPTION
+-      | DANGER  | -       | 'can_change'@'localhost'           | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT UPDATE ON *.* TO ME
+-      | DANGER  | -       | 'can_change_mysql'@'localhost'     | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT INSERT ON mysql.* TO ME
+10.5+ - | DANGER | -       | 'can_act_as_others'@'localhost'    | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SET USER ON *.* TO ME
+-      | WARNING | -       | 'can_read'@'localhost'             | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SELECT ON *.* TO ME
+-      | WARNING | -       | 'can_read_mysql'@'localhost'       | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SELECT ON mysql.* TO ME
+-      | WARNING | -       | 'can_stop'@'%'                     | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT PROCESS, SHUTDOWN ON *.* TO ME
+-      | -       | -       | 'website'@'localhost'              | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON practice_website.* TO ME
+-      | -       | -       | 'admin_locked'@'localhost'         | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON *.* TO ME; ALTER USER ME ACCOUNT LOCK
+# Nobody can log in as a role.
+-      | -       | -       | 'admin_role'                       | CREATE ROLE ME; GRANT ALL ON *.* TO ME
+
+# Admin accounts for other computers
+-      | DANGER  | DANGER  | 'admin_anywhere'@'%'               | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON *.* TO ME
+-      | DANGER  | WARNING | 'admin_group'@'192.168.1.%'        | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON *.* TO ME
+-      | DANGER  | INFO    | 'admin_one'@'10.0.0.5'             | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON *.* TO ME
+DANGER | DANGER  | DANGER  | 'admin_anywhere_empty'@'%'         | CREATE USER ME; GRANT ALL ON *.* TO ME
+DANGER | DANGER  | DANGER  | 'admin_group_empty'@'192.168.1.%'  | CREATE USER ME; GRANT ALL ON *.* TO ME
+DANGER | DANGER  | WARNING | 'admin_one_empty'@'10.0.0.5'       | CREATE USER ME; GRANT ALL ON *.* TO ME
+
+# Rights for everyone. Every account has these too, and also a new one. Here that is a problem.
+10.11+ - | WARNING | -      | 'PUBLIC'@''                        | GRANT SELECT ON mysql.* TO PUBLIC

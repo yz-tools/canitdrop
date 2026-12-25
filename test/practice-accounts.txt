@@ -1,0 +1,134 @@
+# The practice accounts for AiLoginTest.java. Each line has three parts:
+#
+#   the answer that the tool should give | the name of the account | the commands that give it its rights
+#
+# ME is the account for a login from this computer (localhost).
+# OTHER is an account with the same name, for a login from any other computer (%).
+# An answer with a / has two parts: the first is for this computer, the second is for another computer.
+# "locked" means that nobody can log in there. "LIMIT" marks something that the tool cannot see. The manual says so.
+# A number such as 10.5+ in front of the answer means: only in this version of MariaDB, and in newer ones.
+
+# A role is a group of rights. These come first, because some accounts need them. Here ME is the role.
+ROLE | writer     | GRANT DELETE ON shop.* TO ME
+ROLE | dropper    | GRANT DROP ON shop.orders TO ME
+ROLE | reader     | GRANT SELECT ON shop.products TO ME
+ROLE | outer_role | GRANT reader TO ME; GRANT INSERT ON shop.orders TO ME
+ROLE | alterer    | GRANT ALTER ON shop.* TO ME
+ROLE | reads_all  | GRANT SELECT ON *.* TO ME
+ROLE | boss       | GRANT SUPER ON *.* TO ME
+ROLE | runner     | GRANT EXECUTE ON PROCEDURE shop.wipe TO ME
+ROLE | ai_twin    | GRANT DELETE ON shop.* TO ME
+
+# Rights on tables and columns
+INFO    | ai_nothing       |
+INFO    | ai_one_table     | GRANT SELECT ON shop.products TO ME
+INFO    | ai_three_tables  | GRANT SELECT ON shop.products TO ME; GRANT SELECT ON shop.orders TO ME; GRANT SELECT ON shop_old.orders TO ME
+INFO    | ai_view          | GRANT SELECT, SHOW VIEW ON shop.price_list TO ME
+INFO    | ai_two_columns   | GRANT SELECT (id, phone) ON shop.customers TO ME
+WARNING | ai_add_only      | GRANT INSERT ON shop.orders TO ME
+WARNING | ai_add_columns   | GRANT INSERT (id, name) ON shop.products TO ME
+DANGER  | ai_delete_table  | GRANT SELECT, DELETE ON shop.customers TO ME
+DANGER  | ai_change_column | GRANT SELECT (id), UPDATE (email) ON shop.customers TO ME
+DANGER  | ai_drop_table    | GRANT DROP ON shop.orders TO ME
+DANGER  | ai_alter_table   | GRANT ALTER ON shop.customers TO ME
+DANGER  | ai_all_table     | GRANT ALL ON shop.orders TO ME
+DANGER  | ai_many_lines    | ALTER USER ME WITH MAX_USER_CONNECTIONS 50; GRANT SELECT ON shop.products TO ME; GRANT SELECT ON shop.orders TO ME; GRANT UPDATE (phone), SELECT (id, email) ON shop.customers TO ME
+CHECK BY HAND | ai_share_table | GRANT SELECT ON shop.products TO ME WITH GRANT OPTION
+
+# Rights on whole databases
+WARNING | ai_read          | GRANT SELECT ON shop.* TO ME
+WARNING | ai_add           | GRANT SELECT, INSERT ON shop.* TO ME
+DANGER  | ai_change        | GRANT UPDATE ON shop.* TO ME
+DANGER  | ai_app           | GRANT ALL ON shop.* TO ME
+WARNING | ai_any_text      | GRANT SELECT ON `shop%`.* TO ME
+WARNING | ai_every_name    | GRANT SELECT ON `%`.* TO ME
+WARNING | ai_underscore    | GRANT SELECT ON `shop\_old`.* TO ME
+WARNING | ai_test_database | GRANT SELECT ON test.* TO ME
+CHECK BY HAND | ai_create         | GRANT SELECT, CREATE ON shop.* TO ME
+CHECK BY HAND | ai_share_database | GRANT SELECT ON shop.* TO ME WITH GRANT OPTION
+CHECK BY HAND | ai_history        | GRANT DELETE HISTORY ON shop.* TO ME
+CHECK BY HAND | ai_lock_tables    | GRANT SELECT, LOCK TABLES, SHOW VIEW ON shop.* TO ME
+
+# Programs that are stored in the database. shop.wipe deletes all customers.
+CHECK BY HAND | ai_programs    | GRANT EXECUTE ON shop.* TO ME
+CHECK BY HAND | ai_one_program | GRANT EXECUTE ON PROCEDURE shop.wipe TO ME
+
+# The database where the accounts are stored
+WARNING | ai_read_accounts   | GRANT SELECT ON mysql.global_priv TO ME
+WARNING | ai_read_mysql      | GRANT SELECT ON mysql.* TO ME
+DANGER  | ai_add_accounts    | GRANT INSERT ON mysql.global_priv TO ME
+DANGER  | ai_add_mysql       | GRANT INSERT ON mysql.* TO ME
+
+# Rights on the whole server
+WARNING | ai_read_all        | GRANT SELECT ON *.* TO ME
+DANGER  | ai_add_all         | GRANT INSERT ON *.* TO ME
+DANGER  | ai_read_and_delete | GRANT SELECT ON *.* TO ME; GRANT DELETE ON shop_old.* TO ME
+DANGER  | ai_super           | GRANT SUPER ON *.* TO ME
+DANGER  | ai_file            | GRANT FILE ON *.* TO ME
+DANGER  | ai_share_all       | GRANT USAGE ON *.* TO ME WITH GRANT OPTION
+DANGER  | ai_almost_all      | GRANT ALL ON *.* TO ME; REVOKE SUPER ON *.* FROM ME
+WARNING | ai_process         | GRANT PROCESS ON *.* TO ME
+WARNING | ai_shutdown        | GRANT SHUTDOWN ON *.* TO ME
+INFO    | ai_harmless        | GRANT SHOW DATABASES, CREATE TEMPORARY TABLES ON *.* TO ME
+CHECK BY HAND | ai_reload    | GRANT RELOAD ON *.* TO ME
+CHECK BY HAND | ai_proxy     | GRANT PROXY ON 'ai_one_table'@'localhost' TO ME
+
+# Rights that are new in version 10.5. Most of them are a small part of SUPER.
+10.5+ DANGER        | ai_set_user     | GRANT SET USER ON *.* TO ME
+10.5+ CHECK BY HAND | ai_monitor      | GRANT BINLOG MONITOR, SLAVE MONITOR ON *.* TO ME
+10.5+ CHECK BY HAND | ai_replay       | GRANT BINLOG REPLAY ON *.* TO ME
+10.5+ CHECK BY HAND | ai_replica      | GRANT REPLICATION SLAVE ADMIN ON *.* TO ME
+10.5+ CHECK BY HAND | ai_connections  | GRANT CONNECTION ADMIN, READ_ONLY ADMIN ON *.* TO ME
+
+# This one only shows the text of programs, and that harms no data.
+11.3+ INFO          | ai_show_program | GRANT SHOW CREATE ROUTINE ON *.* TO ME
+
+# DENY takes a right away, whatever other rules say. The database only tells it to accounts that can read mysql.
+# So here the tool can say too much. It should never say too little.
+13.1+ WARNING | ai_deny_table  | GRANT SELECT ON shop.* TO ME; DENY SELECT ON shop.customers TO ME
+13.1+ WARNING | ai_deny_shown  | GRANT SELECT ON *.* TO ME; DENY SELECT ON shop.customers TO ME
+13.1+ DANGER  | ai_deny_delete | GRANT SELECT, DELETE ON shop.* TO ME; DENY DELETE ON shop.orders TO ME
+13.1+ INFO    | ai_deny_all    | GRANT SELECT ON shop.products TO ME; DENY SELECT ON *.* TO ME
+
+# Roles. Most of these are off from the start, but an AI can switch them on by itself.
+DANGER  | ai_role          | GRANT writer TO ME; SET DEFAULT ROLE writer FOR ME
+DANGER  | ai_role_hidden   | GRANT SELECT ON shop.products TO ME; GRANT writer TO ME
+DANGER  | ai_role_extra    | GRANT DELETE ON shop.orders TO ME; GRANT writer TO ME
+DANGER  | ai_role_drop     | GRANT dropper TO ME
+DANGER  | ai_role_alter    | GRANT alterer TO ME
+DANGER  | ai_role_two      | GRANT reader TO ME; GRANT dropper TO ME
+DANGER  | ai_role_super    | GRANT boss TO ME
+WARNING | ai_role_read_all | GRANT reads_all TO ME
+WARNING | ai_role_in_role  | GRANT outer_role TO ME
+WARNING | ai_role_default  | GRANT outer_role TO ME; SET DEFAULT ROLE outer_role FOR ME
+INFO    | ai_role_read     | GRANT reader TO ME
+CHECK BY HAND | ai_role_program | GRANT runner TO ME
+CHECK BY HAND | ai_role_admin   | GRANT reader TO ME WITH ADMIN OPTION
+# This account has the same name as a role, but it does not have that role.
+INFO    | ai_twin          | GRANT SELECT ON shop.products TO ME
+
+# Two accounts with the same name. The database can mix their rights.
+INFO / DANGER          | ai_two            | GRANT SELECT ON shop.products TO ME; GRANT DELETE ON shop.products TO OTHER
+DANGER / DANGER        | ai_mix            | GRANT SELECT ON shop.products TO ME; GRANT DELETE ON shop_old.* TO OTHER; GRANT DELETE ON shop.orders TO OTHER; GRANT UPDATE (phone) ON shop.customers TO OTHER
+DANGER / locked        | ai_mix_locked     | GRANT SELECT ON shop.products TO ME; GRANT DELETE ON shop.* TO OTHER; ALTER USER OTHER ACCOUNT LOCK
+INFO / locked          | ai_admin_locked   | GRANT SELECT ON shop.products TO ME; GRANT ALL ON *.* TO OTHER WITH GRANT OPTION; ALTER USER OTHER ACCOUNT LOCK
+DANGER / DANGER        | ai_mix_column     | GRANT SELECT ON shop.* TO ME; GRANT UPDATE (phone) ON shop.customers TO OTHER
+DANGER / DANGER        | ai_mix_read_all   | GRANT SELECT ON *.* TO ME; GRANT UPDATE (phone) ON shop.customers TO OTHER
+DANGER / DANGER        | ai_mix_both       | GRANT SELECT ON shop.products TO ME; GRANT SELECT, UPDATE (phone) ON shop.customers TO OTHER
+CHECK BY HAND / WARNING | ai_mix_add       | GRANT SELECT ON shop.* TO ME; GRANT INSERT (phone) ON shop.customers TO OTHER
+CHECK BY HAND / INFO    | ai_mix_read      | GRANT SELECT ON shop.products TO ME; GRANT SELECT (phone) ON shop.customers TO OTHER
+CHECK BY HAND / INFO    | ai_mix_nothing   | GRANT SELECT ON shop.products TO OTHER
+CHECK BY HAND / WARNING | ai_mix_id        | GRANT SELECT (id) ON shop.customers TO ME; GRANT SELECT ON shop.* TO OTHER
+CHECK BY HAND / DANGER  | ai_mix_drop      | GRANT SELECT ON shop.products TO ME; GRANT DROP ON shop.* TO OTHER
+CHECK BY HAND / DANGER  | ai_mix_alter     | GRANT ALTER ON shop.orders TO OTHER
+CHECK BY HAND / CHECK BY HAND | ai_mix_program | GRANT EXECUTE ON PROCEDURE shop.wipe TO OTHER
+INFO / DANGER          | ai_same_table     | GRANT SELECT ON shop.products TO ME; GRANT DROP ON shop.products TO OTHER
+INFO / DANGER          | ai_same_database  | GRANT CREATE TEMPORARY TABLES ON shop.* TO ME; GRANT ALTER ON shop.* TO OTHER
+LIMIT INFO / DANGER    | ai_mix_unseen     | GRANT SELECT ON one_shop.only_one TO ME; GRANT DROP ON one_shop.* TO OTHER
+WARNING / WARNING      | ai_test_elsewhere | DROP USER ME; GRANT SELECT ON test.* TO OTHER
+WARNING / INFO         | ai_test_two       | GRANT SELECT ON test.* TO ME
+
+# Difficult names
+DANGER | ai's               | GRANT DELETE ON shop.products TO ME
+INFO   | ai@work            | GRANT SELECT ON shop.products TO ME
+INFO   | ai"x`y ON *.* TO   | GRANT SELECT ON shop.products TO ME
