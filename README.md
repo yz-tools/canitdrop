@@ -61,7 +61,7 @@ It asks for a database password, so that is a fair question.
 - It does not save your password, and it does not write any files.
 - It does not change your data. It uses a read-only connection, and only asks the database what the login may do.
 - The connection is encrypted if your database offers that.
-- You can read all the code on this page.
+- You can read all the code on this page, and the tests too.
 
 ## What it can miss
 
@@ -70,7 +70,8 @@ INFO is not a promise that everything is safe.
 - The tool only checks the login that you type. If your AI can find another login, for example in a file on your computer, it can use that one too.
 - In rare cases it does not see a right that comes from a second account with the same name.
 - It does not see if reading a view (a saved question) writes a file on the database computer.
-- It is tested on Windows, Linux and a Mac, with Java 17, 21, 25 and 26, and with MySQL 8.0 and 8.4 and MariaDB 10.4 (not every combination). Other versions are not tested.
+- From version 13.1, MariaDB can also take a right away with DENY. The tool does not count that, so then its answer can be too strict.
+- It is tested on Windows, Linux and a Mac, with Java 17, 21, 25 and 26. The databases in those tests were MySQL 8.0 and 8.4, and MariaDB 10.4, 10.6, 10.11, 11.4, 11.8, 12.3 and 13.1 (not every combination). Other versions are not tested.
 - It does not work with other databases, such as PostgreSQL, SQL Server or SQLite.
 
 So always keep a good backup.
@@ -83,7 +84,9 @@ At the end, the tool can also check all other accounts of your database. That ne
 - accounts with more access than they may need
 - admin accounts that can log in from other computers
 
-Some admin accounts belong to the system itself, such as `debian-sys-maint` on Ubuntu. The tool tells you to leave those alone. A hosting company can have its own admin accounts too, and the tool does not know those. So ask the company before you change an account that you do not know.
+On Linux, `root` often has no password and only works on the computer itself. The tool cannot use it then, so you need another admin login.
+
+Some admin accounts belong to the system itself, such as `debian-sys-maint` on Ubuntu, and `mysql` with MariaDB on Linux. The tool tells you to leave those alone. On a Mac, Homebrew makes an admin account for MariaDB with your own name, and that is normal too. A hosting company can also have its own admin accounts, and the tool does not know those. So ask the company before you change an account that you do not know.
 
 ## A problem or an idea?
 
