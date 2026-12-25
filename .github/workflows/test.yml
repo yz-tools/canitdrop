@@ -82,10 +82,11 @@ jobs:
             sudo systemctl start mysql.service
             export MYSQL_PWD=root
           else
-            # Windows has MySQL too, and a Mac has to get it first. Then it needs a folder for its data.
+            # Windows has MySQL too. A Mac has to get it first, and that is the newest version.
+            # Then it needs a folder for its data.
             if [ $RUNNER_OS = macOS ]; then
-              HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet mysql@8.4
-              PATH="$(brew --prefix)/opt/mysql@8.4/bin:$PATH"
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet mysql
+              PATH="$(brew --prefix)/opt/mysql/bin:$PATH"
             fi
             mysqld --no-defaults --initialize-insecure --datadir="$RUNNER_TEMP/db"
             mysqld --no-defaults --datadir="$RUNNER_TEMP/db" --bind-address=127.0.0.1 > "$RUNNER_TEMP/db.txt" 2>&1 &
