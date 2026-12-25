@@ -6,7 +6,7 @@ import java.sql.SQLException;
 public class Main {
 
     // Give every new file for other people a new number. Then you know which one they have.
-    private static final String VERSION = "0.1.0";
+    private static final String VERSION = "0.1.1";
 
     static void run(Console console) {
         System.out.println("=== Can It Drop? (version " + VERSION + ") ===");

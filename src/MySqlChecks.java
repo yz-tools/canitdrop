@@ -200,20 +200,19 @@ public class MySqlChecks implements DatabaseChecks {
 
     @Override
     public List<Finding> findAccountsWithTooMuchAccess(Connection connection) throws SQLException {
+        Set<String> withoutPassword = accountsWithoutPassword(connection);
         List<Finding> dangers = new ArrayList<>();
         List<Finding> warnings = new ArrayList<>();
-        List<Finding> rootAccounts = new ArrayList<>();
+        List<Finding> notes = new ArrayList<>();
         for (Map.Entry<String, AccessRules.Access> entry : readAccess(connection).entrySet()) {
             String account = quoteGrantee(entry.getKey());
             Finding finding = AccessRules.judge(account, entry.getValue());
             if (finding == null) {
                 continue;
             }
-            if (account.startsWith("'root'@")) {
-                rootAccounts.add(new Finding("INFO", account,
-                        "This is the main admin account, so full access is normal.",
-                        "If a website or app logs in as root and is hacked, the attacker gets everything.",
-                        "Use root only for admin work. Give each website or app its own account.", ""));
+            Finding note = SystemAccounts.describe(connection, account, withoutPassword.contains(account));
+            if (note != null) {
+                notes.add(note);
             } else if (finding.level().equals("DANGER")) {
                 dangers.add(finding);
             } else {
@@ -224,18 +223,13 @@ public class MySqlChecks implements DatabaseChecks {
         // The most serious problems come first.
         List<Finding> findings = new ArrayList<>(dangers);
         findings.addAll(warnings);
-        findings.addAll(rootAccounts);
+        findings.addAll(notes);
         return findings;
     }
 
     @Override
     public List<Finding> findAdminsWithWideLogin(Connection connection) throws SQLException {
-        Set<String> withoutPassword = new HashSet<>();
-        for (Finding finding : findAccountsWithoutPassword(connection)) {
-            if (finding.level().equals("DANGER")) {
-                withoutPassword.add(finding.account());
-            }
-        }
+        Set<String> withoutPassword = accountsWithoutPassword(connection);
         Map<String, String> settings = readNetworkSettings(connection);
         boolean onlyThisComputer = HostRules.onlyAcceptsThisComputer(
                 settings.get("skip_networking"), settings.get("bind_address"));
@@ -246,7 +240,7 @@ public class MySqlChecks implements DatabaseChecks {
             String user = userOf(grantee);
             String host = hostOf(grantee);
 
-            // An admin is an account that check 2 calls a DANGER. That includes root with full access.
+            // An admin is an account that could take over the server. That includes root and other system accounts.
             Finding access = AccessRules.judge(grantee, entry.getValue());
             if (access == null || !access.level().equals("DANGER")) {
                 continue;
@@ -261,6 +255,17 @@ public class MySqlChecks implements DatabaseChecks {
         findings.sort(Comparator.comparingInt(
                 (Finding finding) -> List.of("DANGER", "WARNING", "INFO").indexOf(finding.level())));
         return findings;
+    }
+
+    /** The accounts that check 1 calls a DANGER. */
+    private Set<String> accountsWithoutPassword(Connection connection) throws SQLException {
+        Set<String> accounts = new HashSet<>();
+        for (Finding finding : findAccountsWithoutPassword(connection)) {
+            if (finding.level().equals("DANGER")) {
+                accounts.add(finding.account());
+            }
+        }
+        return accounts;
     }
 
     /** Reads the settings that decide if other computers can connect at all. */
