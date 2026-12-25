@@ -1,0 +1,198 @@
+# Tests the tool on computers of GitHub: Linux, Windows and a Mac.
+# To start it: open the Actions tab of this page, click "Test" on the left, and then "Run workflow".
+name: Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      computers:
+        description: "Which computers? While this page is private, this uses free minutes. A Mac uses the most."
+        type: choice
+        options: [Linux and Windows, Mac, All]
+
+permissions:
+  contents: read # the tests can read this page, and change nothing
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false # a problem on one computer does not stop the others
+      matrix:
+        computer: ${{ fromJSON(inputs.computers == 'Mac' && '["macos-latest"]'
+          || inputs.computers == 'All' && '["ubuntu-latest", "ubuntu-24.04", "windows-latest", "macos-latest"]'
+          || '["ubuntu-latest", "ubuntu-24.04", "windows-latest"]') }}
+    name: ${{ matrix.computer }}
+    runs-on: ${{ matrix.computer }}
+    timeout-minutes: 10 # a test that hangs must not use up the free minutes
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, made by GitHub
+        with:
+          persist-credentials: false
+
+      - name: Get the file that people download
+        run: |
+          gh release download --pattern canitdrop.jar --dir "my downloads"
+          shasum -a 256 "my downloads/canitdrop.jar"
+          # A Mac puts a mark on files from the internet. The tool has to start with that mark too.
+          if [ $RUNNER_OS = macOS ]; then
+            xattr -w com.apple.quarantine "0081;00000000;Safari;" "my downloads/canitdrop.jar"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Test it with a practice database
+        run: |
+          # ---- 1. A practice database. It only exists on this computer, and only for a few minutes. ----
+          if [ $RUNNER_OS = Linux ]; then
+            # MySQL is already on this computer, and the password of root is root.
+            sudo systemctl start mysql.service
+            export MYSQL_PWD=root
+          else
+            # Windows has MySQL too, and a Mac has to get it first. Then it needs a folder for its data.
+            if [ $RUNNER_OS = macOS ]; then
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet mysql@8.4
+              PATH="$(brew --prefix)/opt/mysql@8.4/bin:$PATH"
+            fi
+            mysqld --no-defaults --initialize-insecure --datadir="$RUNNER_TEMP/db"
+            mysqld --no-defaults --datadir="$RUNNER_TEMP/db" --bind-address=127.0.0.1 > "$RUNNER_TEMP/db.txt" 2>&1 &
+            trap "mysqladmin --user=root shutdown || true" EXIT # at the end, also after an error
+          fi
+          for i in {1..60}; do mysql --user=root --execute="SELECT VERSION()" && break; sleep 1; done
+
+          # Capital letters, an accent and Chinese letters, because not every computer treats those the same.
+          password="Practice-$RANDOM$RANDOM$RANDOM"
+          mysql --user=root --default-character-set=utf8mb4 <<SQL
+            CREATE DATABASE Practice_Shop;
+            CREATE TABLE Practice_Shop.Bookings (id INT PRIMARY KEY);
+            CREATE TABLE Practice_Shop.Café (id INT PRIMARY KEY);
+            CREATE TABLE Practice_Shop.customers (id INT PRIMARY KEY);
+            CREATE TABLE Practice_Shop.商品 (id INT PRIMARY KEY);
+            CREATE USER ai_app@localhost IDENTIFIED BY '$password';
+            GRANT SELECT, INSERT, UPDATE, DELETE ON Practice_Shop.* TO ai_app@localhost;
+            CREATE USER website@'%' IDENTIFIED BY '$password';
+            GRANT ALL ON *.* TO website@'%';
+            ALTER USER root@localhost IDENTIFIED BY '$password';
+          SQL
+          export MYSQL_PWD=$password
+
+          # ---- 2. The helpers. The file "screen" holds what the tool showed, and "ended" holds how it ended. ----
+          # Puts this version of Java first. Every computer has it, but under its own name.
+          use_java() {
+            local folder=$(printenv JAVA_HOME_$1_X64 || printenv JAVA_HOME_$1_arm64)
+            [ -n "$folder" ] || return 1
+            PATH="$(cygpath "$folder" 2> /dev/null || echo "$folder")/bin:$PATH"
+            java=$(java -version 2>&1 | sed -n 's/.* version "\(.*\)".*/Java \1/p')
+          }
+
+          # Starts the tool without a terminal, like a double-click does.
+          start_without_terminal() {
+            java -jar canitdrop.jar < /dev/null > screen && echo 0 > ended || echo $? > ended
+          }
+
+          # Starts the tool in a real terminal, with a person who gives these answers.
+          # The answers come in pairs: a question, the answer, the next question, the next answer...
+          start_with_person() {
+            rm -f ended closed
+            : > screen
+            echo 'java -jar canitdrop.jar; echo $? > ended' > start.sh
+            person "$@" | { terminal "$BASH" start.sh > screen || true; touch closed; }
+          }
+
+          terminal() {
+            case $RUNNER_OS in
+              Linux) script --quiet --echo always --command "$*" /dev/null ;;
+              Windows) winpty -Xallow-non-tty -Xplain "$@" 2> /dev/null ;;
+              macOS) script -q /dev/null "$@" ;;
+            esac
+          }
+
+          # Waits until the question is on the screen, types the answer, and waits for the next question.
+          # Stops if the tool has ended, or if the question does not come within about 20 seconds.
+          person() {
+            local seen=1 waited
+            while [ $# -gt 0 ]; do
+              waited=0
+              until tail -c +$seen screen | grep -F "$1" > /dev/null; do
+                [ ! -e closed ] && [ $((waited += 1)) -le 200 ] || return 0
+                sleep 0.1
+              done
+              seen=$(($(wc -c < screen) + 1))
+              sleep 0.2
+              printf '%s\r' "$2"
+              shift 2
+            done
+            until [ -e closed ]; do sleep 0.1; done
+          }
+
+          # Looks at the last test. First the name of the test, then how the tool should end (0 is without an error),
+          # and then every text that should be on the screen. A password should never be there.
+          check() {
+            local result=ok
+            [ "$(cat ended)" = "$2" ] || result="WRONG (it ended with $(cat ended))"
+            for text in "${@:3}"; do
+              grep -F "$text" screen > /dev/null || result="WRONG (not on the screen: $text)"
+            done
+            ! grep -F "$password" screen > /dev/null || result="WRONG (a password is on the screen)"
+            echo "$result: $java, $1" >> results
+            echo "::group::$result: $java, $1"
+            cat screen
+            echo "::endgroup::"
+          }
+
+          # ---- 3. The tests, with the file that people download ----
+          cd "my downloads"
+          for version in 17 21 25; do
+            use_java $version
+
+            start_without_terminal
+            check "no terminal" 1 "This tool needs a terminal window"
+
+            start_with_person "Host [localhost]:" "" "Port [3306]:" "" \
+              "User (press Enter" ai_app "Password (hidden" "$password" \
+              "or press Enter to skip:" 1,2 "Name for the new account" "" \
+              "or press Enter to stop:" y "Admin user [root]:" "" "Password (hidden" "$password"
+            check "an AI that can change data, and the other accounts" 0 \
+              "[DANGER] Your AI can change and delete data." "[DANGER] website" "What to do now"
+
+            # The tool also wrote commands for a safer login. Use them, and then check that login.
+            tr -d '\r' < screen | grep -E "^(CREATE USER|GRANT SELECT ON) " > commands.sql
+            sed "s/your-new-password/New-$password/" commands.sql | mysql --user=root --default-character-set=utf8mb4
+            start_with_person "Host [localhost]:" "" "Port [3306]:" "" \
+              "User (press Enter" ai_reader "Password (hidden" "New-$password" "or press Enter to stop:" ""
+            check "the safer login that the tool made" 0 "[INFO] Your AI can only read 2 tables."
+            mysql --user=root --execute="DROP USER ai_reader@localhost"
+
+            start_with_person "Host [localhost]:" "" "Port [3306]:" "" \
+              "User (press Enter" ai_app "Password (hidden" "Wrong-$password"
+            check "a wrong password" 1 "The check could not finish" "Access denied"
+
+            start_with_person "Host [localhost]:" "" "Port [3306]:" 3999 \
+              "User (press Enter" ai_app "Password (hidden" "$password"
+            check "a database that is off" 1 "The check could not finish"
+          done
+
+          use_java 8 || use_java 11
+          start_without_terminal
+          check "too old" 1 "This tool needs Java 17 or newer"
+
+          # ---- 4. Make the file from the code on this page. Is it the same as the download? ----
+          cd ..
+          use_java 25
+          java MakeOneFile.java
+          unzip -q canitdrop.jar -d from-code
+          unzip -q "my downloads/canitdrop.jar" -d from-download
+          if diff -r --strip-trailing-cr from-code from-download; then
+            result="ok: $java, the download has exactly the same content as a file made from this code"
+          else
+            result="different: $java, the download and the code. After a change in the code, that is normal."
+          fi
+          echo "$result" >> "my downloads/results"
+
+          # ---- 5. Show the results, also on the page of this test ----
+          cat "my downloads/results"
+          { echo "**${{ matrix.computer }}**"; echo; sed 's/^/- /' "my downloads/results"; } >> "$GITHUB_STEP_SUMMARY"
+          ! grep "^WRONG" "my downloads/results" > /dev/null
