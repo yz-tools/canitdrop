@@ -5,6 +5,7 @@
 # Check 1 looks for accounts without a password, check 2 for too much access, and check 3 for logins from elsewhere.
 # A - means that the check should say nothing about this account.
 # ME is the account, SECRET is its password, and HERE is the name of the computer.
+# A ? means that it depends on the version of MariaDB. Then the test only looks if someone can really log in.
 # A number such as 10.5+ in front means: only in this version of MariaDB, and in newer ones.
 
 # A new installation of MariaDB on Linux has these accounts already.
@@ -26,9 +27,18 @@ DANGER | -       | -       | 'o''brien'@'%'                     | CREATE USER ME
 DANGER | -       | -       | 'socket_or_empty'@'localhost'      | CREATE USER ME IDENTIFIED VIA unix_socket OR mysql_native_password
 -      | -       | -       | 'impossible'@'localhost'           | CREATE USER ME IDENTIFIED VIA mysql_native_password USING 'invalid'
 -      | -       | -       | 'ed25519'@'localhost'              | INSTALL SONAME 'auth_ed25519'; CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('SECRET')
-DANGER | -       | -       | 'ed25519_empty'@'localhost'        | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('')
+?      | -       | -       | 'ed25519_empty'@'localhost'        | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('')
+?      | -       | -       | 'ed25519_nothing'@'localhost'      | CREATE USER ME IDENTIFIED VIA ed25519
+?      | -       | -       | 'ed25519_or_empty'@'localhost'     | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('SECRET') OR mysql_native_password
 11.6+ -      | - | -      | 'parsec'@'localhost'               | INSTALL SONAME 'auth_parsec'; CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('SECRET')
 11.6+ DANGER | - | -      | 'parsec_empty'@'localhost'         | CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('')
+11.6+ ?      | - | -      | 'parsec_nothing'@'localhost'       | CREATE USER ME IDENTIFIED VIA parsec
+11.8+ -      | - | -      | 'sha2'@'localhost'                 | INSTALL SONAME 'auth_mysql_sha2'; CREATE USER ME IDENTIFIED VIA caching_sha2_password USING PASSWORD('SECRET')
+11.8+ DANGER | - | -      | 'sha2_empty'@'localhost'           | CREATE USER ME IDENTIFIED VIA caching_sha2_password USING PASSWORD('')
+
+# An account can also have two passwords.
+-      | -       | -       | 'two_passwords'@'localhost'        | CREATE USER ME IDENTIFIED VIA mysql_native_password USING PASSWORD('SECRET') OR mysql_native_password USING PASSWORD('too SECRET')
+DANGER | -       | -       | 'password_or_empty'@'localhost'    | CREATE USER ME IDENTIFIED VIA mysql_native_password USING PASSWORD('SECRET') OR mysql_native_password
 
 # Too much access
 -      | DANGER  | -       | 'can_super'@'localhost'            | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SUPER ON *.* TO ME
@@ -53,6 +63,3 @@ DANGER | -       | -       | 'ed25519_empty'@'localhost'        | CREATE USER ME
 DANGER | DANGER  | DANGER  | 'admin_anywhere_empty'@'%'         | CREATE USER ME; GRANT ALL ON *.* TO ME
 DANGER | DANGER  | DANGER  | 'admin_group_empty'@'192.168.1.%'  | CREATE USER ME; GRANT ALL ON *.* TO ME
 DANGER | DANGER  | WARNING | 'admin_one_empty'@'10.0.0.5'       | CREATE USER ME; GRANT ALL ON *.* TO ME
-
-# Rights for everyone. Every account has these too, and also a new one. Here that is a problem.
-10.11+ - | WARNING | -      | 'PUBLIC'@''                        | GRANT SELECT ON mysql.* TO PUBLIC

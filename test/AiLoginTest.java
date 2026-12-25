@@ -81,6 +81,19 @@ public class AiLoginTest {
             round(accounts, "everyone can read a database", "WARNING");
             practice.run("GRANT DELETE ON shop.orders TO PUBLIC");
             round(accounts, "everyone can delete the data in a table", "DANGER");
+            practice.run("REVOKE SELECT ON shop_old.* FROM PUBLIC");
+            practice.run("REVOKE DELETE ON shop.orders FROM PUBLIC");
+
+            // For these, the accounts with a good answer are enough.
+            accounts.removeIf(account -> !account[0].equals("INFO"));
+            practice.run("GRANT SELECT ON *.* TO PUBLIC");
+            round(accounts, "everyone can read every database", "WARNING");
+            practice.run("REVOKE SELECT ON *.* FROM PUBLIC");
+            practice.run("GRANT writer TO PUBLIC");
+            round(accounts, "everyone has a role that can delete data", "DANGER");
+            practice.run("REVOKE writer FROM PUBLIC");
+            practice.run("GRANT EXECUTE ON PROCEDURE shop.wipe TO PUBLIC");
+            round(accounts, "everyone can start a program that deletes data", "CHECK BY HAND");
         }
     }
 
@@ -168,7 +181,8 @@ public class AiLoginTest {
             for (int i = 0; i < expected.length; i++) {
                 if (!expected[i].equals("locked")) {
                     boolean elsewhere = i == 1;
-                    String level = test(account[1], elsewhere, expected[i], atLeast, isLimit && !elsewhere, canBeTooStrict);
+                    String level = test(
+                            account[1], elsewhere, expected[i], atLeast, isLimit && !elsewhere, canBeTooStrict);
                     answers.merge(level, 1, Integer::sum);
                 }
             }
@@ -218,7 +232,8 @@ public class AiLoginTest {
                 who + ": reading the view changes data: " + viewWrites + ", but the tool says something else");
         if (expected.equals("INFO") && !answer.level().equals("INFO")) {
             // Then the rights come from everyone, so a new account is not enough to solve it.
-            practice.check(answer.fix().contains("also a new one"), who + ": the advice does not help: " + answer.fix());
+            practice.check(answer.fix().contains("also a new one"),
+                    who + ": the advice does not help: " + answer.fix());
         }
         if (!isLimit) {
             compareLevel(who, answer, real.values(), canCall);
@@ -267,8 +282,9 @@ public class AiLoginTest {
         for (String role : roles) {
             try (Connection ai = open(user, port, role)) {
                 for (Table table : tables) {
-                    result.merge(table.name(), tryTable(ai, table), (one, two) -> Stream.of("r", "a", "c", "d")
-                            .filter(action -> one.contains(action) || two.contains(action)).collect(Collectors.joining()));
+                    result.merge(table.name(), tryTable(ai, table), (one, two) ->
+                            Stream.of("r", "a", "c", "d").filter(action -> (one + two).contains(action))
+                                    .collect(Collectors.joining()));
                 }
             }
         }
@@ -293,7 +309,8 @@ public class AiLoginTest {
         if (alter || drop) {
             make(table);
         }
-        return (read ? "r" : "") + (add ? "a" : "") + (change || alter ? "c" : "") + (delete || alter || drop ? "d" : "");
+        return (read ? "r" : "") + (add ? "a" : "") + (change || alter ? "c" : "")
+                + (delete || alter || drop ? "d" : "");
     }
 
     /** Tries one command, and takes it back. */
@@ -377,7 +394,8 @@ public class AiLoginTest {
     }
 
     private static boolean isAbout(String sentence, String table) {
-        String place = sentence.replaceFirst(".*?data in ", "").replace(" (mysql is where the accounts are stored)", "");
+        String place = sentence.replaceFirst(".*?data in ", "")
+                .replace(" (mysql is where the accounts are stored)", "");
         if (place.equals(sentence)) {
             return false; // this sentence is not about data
         }

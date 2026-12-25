@@ -1,12 +1,14 @@
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Tests the three checks of the other accounts on a new practice database. See other-accounts.txt.
@@ -46,24 +48,17 @@ public class OtherAccountsTest {
             }
         }
 
-        DatabaseChecks checks = new MySqlChecks();
-        List<List<Finding>> found;
-        try (Connection admin = checks.logIn(
-                Practice.HOST, practice.port, practice.adminName, practice.adminPassword)) {
-            found = List.of(checks.findAccountsWithoutPassword(admin), checks.findAccountsWithTooMuchAccess(admin),
-                    checks.findAdminsWithWideLogin(admin));
-        }
+        List<Map<String, String>> found = askTheTool(practice);
         for (int check = 0; check < found.size(); check++) {
-            Map<String, String> said = found.get(check).stream()
-                    .collect(Collectors.toMap(Finding::account, Finding::level));
+            Map<String, String> said = found.get(check);
             Set<String> accounts = new TreeSet<>(expected.keySet());
             accounts.addAll(said.keySet());
             for (String account : accounts) {
                 String right = expected.containsKey(account) ? expected.get(account)[check] : "-";
                 String level = said.getOrDefault(account, "-");
                 int wrongBefore = practice.countWrong();
-                practice.check(right.equals(level), "check " + (check + 1) + ", " + account + ": expected " + right
-                        + ", but the tool says " + level);
+                practice.check(right.equals(level) || right.equals("?"), "check " + (check + 1) + ", " + account
+                        + ": expected " + right + ", but the tool says " + level);
                 practice.showAfterMistake(wrongBefore, practice.admin, "SHOW CREATE USER " + account);
                 practice.showAfterMistake(wrongBefore, practice.admin, "SHOW GRANTS FOR " + account);
             }
@@ -80,6 +75,40 @@ public class OtherAccountsTest {
                     }
                 }
             }
+        }
+        if (practice.version >= 1011) {
+            testRightsForEveryone(practice);
+        }
+    }
+
+    /** What the three checks say: the accounts that they found, and how serious it is. */
+    private static List<Map<String, String>> askTheTool(Practice practice) throws SQLException {
+        DatabaseChecks checks = new MySqlChecks();
+        try (Connection admin = checks.logIn(
+                Practice.HOST, practice.port, practice.adminName, practice.adminPassword)) {
+            return Stream.of(checks.findAccountsWithoutPassword(admin), checks.findAccountsWithTooMuchAccess(admin),
+                            checks.findAdminsWithWideLogin(admin))
+                    .map(list -> list.stream().collect(Collectors.toMap(Finding::account, Finding::level))).toList();
+        }
+    }
+
+    /** MariaDB can give rights to everyone at once, and calls that PUBLIC. Check 2 should warn about these. */
+    private static void testRightsForEveryone(Practice practice) throws SQLException {
+        Map<String, String> expected = new LinkedHashMap<>();
+        expected.put("SELECT ON mysql.*", "- WARNING -");
+        expected.put("SELECT ON `my%`.*", "- WARNING -");
+        expected.put("INSERT ON mysql.*", "- DANGER -");
+        expected.put("PROCESS ON *.*", "- WARNING -");
+        expected.put("FILE ON *.*", "- DANGER -");
+        expected.put("admin_role", "- DANGER -"); // a group of rights, see the list
+        expected.put("ALL ON practice_website.*", "- - -"); // for other databases, use the check of the AI
+        for (Map.Entry<String, String> right : expected.entrySet()) {
+            practice.run("GRANT " + right.getKey() + " TO PUBLIC");
+            String said = askTheTool(practice).stream().map(found -> found.getOrDefault("'PUBLIC'@''", "-"))
+                    .collect(Collectors.joining(" "));
+            practice.check(said.equals(right.getValue()), "everyone has " + right.getKey() + ": expected "
+                    + right.getValue() + ", but the tool says " + said);
+            practice.run("REVOKE " + right.getKey() + " FROM PUBLIC");
         }
     }
 
