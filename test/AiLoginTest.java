@@ -79,10 +79,10 @@ public class AiLoginTest {
             tables.removeIf(table -> table.name().startsWith("test."));
             practice.run("GRANT SELECT ON shop_old.* TO PUBLIC");
             round(accounts, "everyone can read a database", "WARNING");
-            practice.run("GRANT DELETE ON shop.orders TO PUBLIC");
-            round(accounts, "everyone can delete the data in a table", "DANGER");
+            practice.run("GRANT UPDATE, DELETE ON shop.orders TO PUBLIC");
+            round(accounts, "everyone can change and delete the data in a table", "DANGER");
             practice.run("REVOKE SELECT ON shop_old.* FROM PUBLIC");
-            practice.run("REVOKE DELETE ON shop.orders FROM PUBLIC");
+            practice.run("REVOKE UPDATE, DELETE ON shop.orders FROM PUBLIC");
 
             // For these, the accounts with a good answer are enough.
             accounts.removeIf(account -> !account[0].equals("INFO"));
@@ -208,6 +208,11 @@ public class AiLoginTest {
                     who + ": the tool started a program");
         }
         practice.check(before.equals(fingerprint()), who + ": the tool changed something");
+        if (!answer.command().isEmpty()) {
+            for (String command : answer.command().split("(?<=;) ")) {
+                practice.check(!practice.ask(command).isEmpty(), who + ": the command of the tool shows nothing");
+            }
+        }
 
         // 2. Really try everything.
         List<String> roles = findRoles(user, port);
@@ -225,7 +230,9 @@ public class AiLoginTest {
         String open = real.getOrDefault("test.notes", "");
         String lowest = open.matches(".*[cd].*") ? "DANGER" : viewWrites ? "CHECK BY HAND" : atLeast;
         String level = LEVELS.get(Math.max(LEVELS.indexOf(expected), LEVELS.indexOf(lowest)));
-        practice.check(answer.level().equals(level), who + ": expected " + level + ", but the tool says "
+        // DENY can also take away what everyone can do. Then the usual answer is right too.
+        boolean isRight = answer.level().equals(level) || canBeTooStrict && answer.level().equals(expected);
+        practice.check(isRight, who + ": expected " + level + ", but the tool says "
                 + answer.level() + ": " + answer.inOneLine() + " " + answer.can() + " " + answer.unclear());
         practice.check(viewWrites == answer.access().unclear.stream().anyMatch(text ->
                 text.contains("test.view_writes, because that starts a program that changes data")),

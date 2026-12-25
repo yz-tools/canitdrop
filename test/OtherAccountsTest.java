@@ -8,7 +8,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * Tests the three checks of the other accounts on a new practice database. See other-accounts.txt.
@@ -48,9 +47,10 @@ public class OtherAccountsTest {
             }
         }
 
-        List<Map<String, String>> found = askTheTool(practice);
+        List<List<Finding>> found = askTheTool(practice);
         for (int check = 0; check < found.size(); check++) {
-            Map<String, String> said = found.get(check);
+            Map<String, String> said = found.get(check).stream()
+                    .collect(Collectors.toMap(Finding::account, Finding::level));
             Set<String> accounts = new TreeSet<>(expected.keySet());
             accounts.addAll(said.keySet());
             for (String account : accounts) {
@@ -79,17 +79,48 @@ public class OtherAccountsTest {
         if (practice.version >= 1011) {
             testRightsForEveryone(practice);
         }
+        testCommands(practice, found);
     }
 
-    /** What the three checks say: the accounts that they found, and how serious it is. */
-    private static List<Map<String, String>> askTheTool(Practice practice) throws SQLException {
+    /** What the three checks find. */
+    private static List<List<Finding>> askTheTool(Practice practice) throws SQLException {
         DatabaseChecks checks = new MySqlChecks();
         try (Connection admin = checks.logIn(
                 Practice.HOST, practice.port, practice.adminName, practice.adminPassword)) {
-            return Stream.of(checks.findAccountsWithoutPassword(admin), checks.findAccountsWithTooMuchAccess(admin),
-                            checks.findAdminsWithWideLogin(admin))
-                    .map(list -> list.stream().collect(Collectors.toMap(Finding::account, Finding::level))).toList();
+            return List.of(checks.findAccountsWithoutPassword(admin), checks.findAccountsWithTooMuchAccess(admin),
+                    checks.findAdminsWithWideLogin(admin));
         }
+    }
+
+    /** Uses the commands that the tool gives, and asks it again. The problems of checks 1 and 3 should be gone then. */
+    private static void testCommands(Practice practice, List<List<Finding>> found) throws SQLException {
+        for (int check : List.of(1, 0, 2)) { // check 2 goes first, because its commands only show something
+            for (Finding finding : found.get(check)) {
+                if (finding.command().isEmpty() || isRoot(finding)) {
+                    continue;
+                }
+                String error = "";
+                try {
+                    practice.run(finding.command().replace(Finding.EXAMPLE_PASSWORD, Practice.PASSWORD));
+                } catch (SQLException e) {
+                    error = e.getMessage();
+                }
+                practice.check(error.isEmpty(), "check " + (check + 1) + ", " + finding.account()
+                        + ": the command of the tool does not work: " + error);
+            }
+        }
+        List<List<Finding>> after = askTheTool(practice);
+        for (int check : List.of(0, 2)) {
+            List<String> left = after.get(check).stream()
+                    .filter(finding -> !finding.level().equals("INFO") && !isRoot(finding))
+                    .map(Finding::account).toList();
+            practice.check(left.isEmpty(), "check " + (check + 1) + " still finds these after the commands: " + left);
+        }
+    }
+
+    /** This test itself uses root, so it leaves that account alone. */
+    private static boolean isRoot(Finding finding) {
+        return finding.account().startsWith("'root'@");
     }
 
     /** MariaDB can give rights to everyone at once, and calls that PUBLIC. Check 2 should warn about these. */
@@ -104,7 +135,9 @@ public class OtherAccountsTest {
         expected.put("ALL ON practice_website.*", "- - -"); // for other databases, use the check of the AI
         for (Map.Entry<String, String> right : expected.entrySet()) {
             practice.run("GRANT " + right.getKey() + " TO PUBLIC");
-            String said = askTheTool(practice).stream().map(found -> found.getOrDefault("'PUBLIC'@''", "-"))
+            String said = askTheTool(practice).stream()
+                    .map(found -> found.stream().filter(finding -> finding.account().equals("'PUBLIC'@''"))
+                            .map(Finding::level).findFirst().orElse("-"))
                     .collect(Collectors.joining(" "));
             practice.check(said.equals(right.getValue()), "everyone has " + right.getKey() + ": expected "
                     + right.getValue() + ", but the tool says " + said);
