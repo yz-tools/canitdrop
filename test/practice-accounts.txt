@@ -6,9 +6,12 @@
 # OTHER is an account with the same name, for a login from any other computer (%).
 # An answer with a / has two parts: the first is for this computer, the second is for another computer.
 # "locked" means that nobody can log in there. "LIMIT" marks something that the tool cannot see. The manual says so.
-# A number such as 10.5+ in front of the answer means: only in this version of MariaDB, and in newer ones.
+#
+# A line can start with the databases that it is for. Without that, it is for all of them.
+#   MariaDB: only for MariaDB.    MariaDB 10.5+: only from this version on.    MySQL 8.0-8.3: only for these versions.
 
 # A role is a group of rights. These come first, because some accounts need them. Here ME is the role.
+# MySQL 5.7 has no roles, so there the test leaves out every line that needs one.
 ROLE | writer     | GRANT DELETE ON shop.* TO ME
 ROLE | dropper    | GRANT DROP ON shop.orders TO ME
 ROLE | reader     | GRANT SELECT ON shop.products TO ME
@@ -35,6 +38,12 @@ DANGER  | ai_all_table     | GRANT ALL ON shop.orders TO ME
 DANGER  | ai_many_lines    | ALTER USER ME WITH MAX_USER_CONNECTIONS 50; GRANT SELECT ON shop.products TO ME; GRANT SELECT ON shop.orders TO ME; GRANT UPDATE (phone), SELECT (id, email) ON shop.customers TO ME
 CHECK BY HAND | ai_share_table | GRANT SELECT ON shop.products TO ME WITH GRANT OPTION
 
+# A newer kind of view, that shows and changes each row as one piece of text (JSON)
+MySQL 9.7+ INFO    | ai_read_cards   | GRANT SELECT ON shop.product_cards TO ME
+MySQL 9.7+ WARNING | ai_add_cards    | GRANT SELECT, INSERT ON shop.product_cards TO ME
+MySQL 9.7+ DANGER  | ai_change_cards | GRANT UPDATE ON shop.product_cards TO ME
+MySQL 9.7+ DANGER  | ai_delete_cards | GRANT SELECT, DELETE ON shop.product_cards TO ME
+
 # Rights on whole databases
 WARNING | ai_read          | GRANT SELECT ON shop.* TO ME
 WARNING | ai_add           | GRANT SELECT, INSERT ON shop.* TO ME
@@ -46,7 +55,8 @@ WARNING | ai_underscore    | GRANT SELECT ON `shop\_old`.* TO ME
 WARNING | ai_test_database | GRANT SELECT ON test.* TO ME
 CHECK BY HAND | ai_create         | GRANT SELECT, CREATE ON shop.* TO ME
 CHECK BY HAND | ai_share_database | GRANT SELECT ON shop.* TO ME WITH GRANT OPTION
-CHECK BY HAND | ai_history        | GRANT DELETE HISTORY ON shop.* TO ME
+CHECK BY HAND | ai_events         | GRANT SELECT, EVENT ON shop.* TO ME
+MariaDB CHECK BY HAND | ai_history | GRANT DELETE HISTORY ON shop.* TO ME
 CHECK BY HAND | ai_lock_tables    | GRANT SELECT, LOCK TABLES, SHOW VIEW ON shop.* TO ME
 
 # Programs that are stored in the database. shop.wipe deletes all customers.
@@ -54,10 +64,16 @@ CHECK BY HAND | ai_programs    | GRANT EXECUTE ON shop.* TO ME
 CHECK BY HAND | ai_one_program | GRANT EXECUTE ON PROCEDURE shop.wipe TO ME
 
 # The database where the accounts are stored
-WARNING | ai_read_accounts   | GRANT SELECT ON mysql.global_priv TO ME
 WARNING | ai_read_mysql      | GRANT SELECT ON mysql.* TO ME
-DANGER  | ai_add_accounts    | GRANT INSERT ON mysql.global_priv TO ME
 DANGER  | ai_add_mysql       | GRANT INSERT ON mysql.* TO ME
+MariaDB WARNING | ai_read_accounts | GRANT SELECT ON mysql.global_priv TO ME
+MariaDB DANGER  | ai_add_accounts  | GRANT INSERT ON mysql.global_priv TO ME
+MySQL WARNING   | ai_read_accounts | GRANT SELECT ON mysql.user TO ME
+MySQL DANGER    | ai_add_accounts  | GRANT INSERT ON mysql.user TO ME
+
+# Facts about the database itself. A normal AI does not need them.
+MySQL WARNING | ai_read_sys       | GRANT SELECT ON sys.* TO ME
+MySQL WARNING | ai_read_facts     | GRANT SELECT ON performance_schema.* TO ME
 
 # Rights on the whole server
 WARNING | ai_read_all        | GRANT SELECT ON *.* TO ME
@@ -73,22 +89,31 @@ INFO    | ai_harmless        | GRANT SHOW DATABASES, CREATE TEMPORARY TABLES ON 
 CHECK BY HAND | ai_reload    | GRANT RELOAD ON *.* TO ME
 CHECK BY HAND | ai_proxy     | GRANT PROXY ON 'ai_one_table'@'localhost' TO ME
 
-# Rights that are new in version 10.5. Most of them are a small part of SUPER.
-10.5+ DANGER        | ai_set_user     | GRANT SET USER ON *.* TO ME
-10.5+ CHECK BY HAND | ai_monitor      | GRANT BINLOG MONITOR, SLAVE MONITOR ON *.* TO ME
-10.5+ CHECK BY HAND | ai_replay       | GRANT BINLOG REPLAY ON *.* TO ME
-10.5+ CHECK BY HAND | ai_replica      | GRANT REPLICATION SLAVE ADMIN ON *.* TO ME
-10.5+ CHECK BY HAND | ai_connections  | GRANT CONNECTION ADMIN, READ_ONLY ADMIN ON *.* TO ME
+# Newer versions have many new rights. Most of them are a small part of SUPER.
+MariaDB 10.5+ DANGER        | ai_set_user     | GRANT SET USER ON *.* TO ME
+MariaDB 10.5+ CHECK BY HAND | ai_monitor      | GRANT BINLOG MONITOR, SLAVE MONITOR ON *.* TO ME
+MariaDB 10.5+ CHECK BY HAND | ai_replay       | GRANT BINLOG REPLAY ON *.* TO ME
+MariaDB 10.5+ CHECK BY HAND | ai_replica      | GRANT REPLICATION SLAVE ADMIN ON *.* TO ME
+MariaDB 10.5+ CHECK BY HAND | ai_connections  | GRANT CONNECTION ADMIN, READ_ONLY ADMIN ON *.* TO ME
+MySQL 8.0+    DANGER        | ai_settings     | GRANT SYSTEM_VARIABLES_ADMIN ON *.* TO ME
+MySQL 8.0+    DANGER        | ai_give_roles   | GRANT ROLE_ADMIN ON *.* TO ME
+MySQL 8.0-8.3 DANGER        | ai_set_user     | GRANT SET_USER_ID ON *.* TO ME
+MySQL 8.4+    DANGER        | ai_set_definer  | GRANT SET_ANY_DEFINER ON *.* TO ME
+MySQL 8.0+    CHECK BY HAND | ai_connections  | GRANT CONNECTION_ADMIN ON *.* TO ME
+MySQL 8.0+    CHECK BY HAND | ai_copy         | GRANT BACKUP_ADMIN, CLONE_ADMIN ON *.* TO ME
+MySQL 8.0+    CHECK BY HAND | ai_make_roles   | GRANT CREATE ROLE, DROP ROLE ON *.* TO ME
+MySQL 9.7+    CHECK BY HAND | ai_maps         | GRANT CREATE_SPATIAL_REFERENCE_SYSTEM ON *.* TO ME
 
 # This one only shows the text of programs, and that harms no data.
-11.3+ INFO          | ai_show_program | GRANT SHOW CREATE ROUTINE ON *.* TO ME
+MariaDB 11.3+ INFO          | ai_show_program | GRANT SHOW CREATE ROUTINE ON *.* TO ME
+MySQL 8.0+    INFO          | ai_show_program | GRANT SHOW_ROUTINE ON *.* TO ME
 
 # DENY takes a right away, whatever other rules say. The database only tells it to accounts that can read mysql.
 # So here the tool can say too much. It should never say too little.
-13.1+ WARNING | ai_deny_table  | GRANT SELECT ON shop.* TO ME; DENY SELECT ON shop.customers TO ME
-13.1+ WARNING | ai_deny_shown  | GRANT SELECT ON *.* TO ME; DENY SELECT ON shop.customers TO ME
-13.1+ DANGER  | ai_deny_delete | GRANT SELECT, DELETE ON shop.* TO ME; DENY DELETE ON shop.orders TO ME
-13.1+ INFO    | ai_deny_all    | GRANT SELECT ON shop.products TO ME; DENY SELECT ON *.* TO ME
+MariaDB 13.1+ WARNING | ai_deny_table  | GRANT SELECT ON shop.* TO ME; DENY SELECT ON shop.customers TO ME
+MariaDB 13.1+ WARNING | ai_deny_shown  | GRANT SELECT ON *.* TO ME; DENY SELECT ON shop.customers TO ME
+MariaDB 13.1+ DANGER  | ai_deny_delete | GRANT SELECT, DELETE ON shop.* TO ME; DENY DELETE ON shop.orders TO ME
+MariaDB 13.1+ INFO    | ai_deny_all    | GRANT SELECT ON shop.products TO ME; DENY SELECT ON *.* TO ME
 
 # Roles. Most of these are off from the start, but an AI can switch them on by itself.
 DANGER  | ai_role          | GRANT writer TO ME; SET DEFAULT ROLE writer FOR ME
@@ -104,8 +129,11 @@ WARNING | ai_role_default  | GRANT outer_role TO ME; SET DEFAULT ROLE outer_role
 INFO    | ai_role_read     | GRANT reader TO ME
 CHECK BY HAND | ai_role_program | GRANT runner TO ME
 CHECK BY HAND | ai_role_admin   | GRANT reader TO ME WITH ADMIN OPTION
+MySQL 8.0+ DANGER | ai_role_odd | CREATE ROLE 'odd role'@'localhost'; GRANT DELETE ON shop.orders TO 'odd role'@'localhost'; GRANT 'odd role'@'localhost' TO ME
 # This account has the same name as a role, but it does not have that role.
-INFO    | ai_twin          | GRANT SELECT ON shop.products TO ME
+# In MySQL a role is also an account for any other computer, so the next part is about this one too.
+MariaDB INFO      | ai_twin | GRANT SELECT ON shop.products TO ME
+MySQL 8.0+ DANGER | ai_twin | GRANT SELECT ON shop.products TO ME
 
 # Two accounts with the same name. The database can mix their rights.
 INFO / DANGER          | ai_two            | GRANT SELECT ON shop.products TO ME; GRANT DELETE ON shop.products TO OTHER

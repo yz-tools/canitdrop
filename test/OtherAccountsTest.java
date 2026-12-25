@@ -1,5 +1,4 @@
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -67,7 +66,7 @@ public class OtherAccountsTest {
                 for (String account : accounts) {
                     if (account.endsWith("'@'localhost'") && !account.startsWith("''")) {
                         int wrongBefore = practice.countWrong();
-                        boolean opens = opensWithoutPassword(practice.port, account);
+                        boolean opens = opensWithoutPassword(practice.port, account, said.containsKey(account));
                         practice.check(opens == said.containsKey(account), account
                                 + (opens ? " opens" : " does not open") + " without a password, but the tool says "
                                 + said.getOrDefault(account, "nothing"));
@@ -76,8 +75,18 @@ public class OtherAccountsTest {
                 }
             }
         }
-        if (practice.version >= 1011) {
+        if (practice.isMariaDb("10.11")) {
             testRightsForEveryone(practice);
+        }
+        if (practice.isMySql("8.0")) {
+            // MySQL can give a role to everyone at once. Then check 2 should warn about every account.
+            practice.run("SET GLOBAL mandatory_roles = 'mysql_role'");
+            List<Finding> warnings = askTheTool(practice).get(1);
+            for (String account : List.of("'website'@'localhost'", "'password'@'localhost'")) {
+                practice.check(warnings.stream().anyMatch(finding -> finding.account().equals(account)),
+                        "everyone can read the scrambled passwords, but check 2 does not say that about " + account);
+            }
+            practice.run("SET GLOBAL mandatory_roles = ''");
         }
         testCommands(practice, found);
     }
@@ -101,7 +110,9 @@ public class OtherAccountsTest {
                 }
                 String error = "";
                 try {
-                    practice.run(finding.command().replace(Finding.EXAMPLE_PASSWORD, Practice.PASSWORD));
+                    for (String command : finding.command().split("(?<=;) ")) {
+                        practice.run(command.replace(Finding.EXAMPLE_PASSWORD, Practice.PASSWORD));
+                    }
                 } catch (SQLException e) {
                     error = e.getMessage();
                 }
@@ -145,13 +156,14 @@ public class OtherAccountsTest {
         }
     }
 
-    private static boolean opensWithoutPassword(String port, String account) {
+    private static boolean opensWithoutPassword(String port, String account, boolean ifUnknown) {
         String user = account.substring(1, account.lastIndexOf("'@'")).replace("''", "'");
         try {
-            DriverManager.getConnection("jdbc:mariadb://" + Practice.HOST + ":" + port + "/", user, "").close();
+            Practice.open(port, user, "").close();
             return true;
         } catch (SQLException e) {
-            return false;
+            // 1251: the driver does not know this way to log in, such as sha256_password. Then the test cannot try it.
+            return e.getErrorCode() == 1251 && ifUnknown;
         }
     }
 }

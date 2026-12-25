@@ -5,14 +5,17 @@
 # Check 1 looks for accounts without a password, check 2 for too much access, and check 3 for logins from elsewhere.
 # A - means that the check should say nothing about this account.
 # ME is the account, SECRET is its password, and HERE is the name of the computer.
-# A ? means that it depends on the version of MariaDB. Then the test only looks if someone can really log in.
-# A number such as 10.5+ in front means: only in this version of MariaDB, and in newer ones.
+# A ? means that it depends on the version of the database. Then the test only looks if someone can really log in.
+#
+# A line can start with the databases that it is for. Without that, it is for all of them.
+#   MariaDB: only for MariaDB.    MariaDB 10.5+: only from this version on.    MySQL 8.0-8.3: only for these versions.
 
-# A new installation of MariaDB on Linux has these accounts already.
+# A new installation on Linux has these accounts already. Old versions of MySQL also made the ones without a name.
 -      | INFO    | -       | 'root'@'localhost'                 |
--      | INFO    | -       | 'mysql'@'localhost'                |
-DANGER | -       | -       | ''@'localhost'                     |
-DANGER | -       | -       | ''@'HERE'                          |
+MariaDB -      | INFO | -  | 'mysql'@'localhost'                |
+MariaDB DANGER | -    | -  | ''@'localhost'                     |
+MariaDB DANGER | -    | -  | ''@'HERE'                          |
+MySQL DANGER   | -    | -  | ''@'localhost'                     | CREATE USER ME
 
 # With and without a password
 DANGER | -       | -       | 'empty'@'localhost'                | CREATE USER ME
@@ -22,23 +25,36 @@ DANGER | -       | -       | 'o''brien'@'%'                     | CREATE USER ME
 -      | -       | -       | 'password'@'localhost'             | CREATE USER ME IDENTIFIED BY 'SECRET'
 
 # Other ways to log in. The database trusts the computer, or it uses a newer kind of password.
--      | -       | -       | 'socket'@'localhost'               | CREATE USER ME IDENTIFIED VIA unix_socket
--      | -       | -       | 'socket_or_password'@'localhost'   | CREATE USER ME IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('SECRET')
-DANGER | -       | -       | 'socket_or_empty'@'localhost'      | CREATE USER ME IDENTIFIED VIA unix_socket OR mysql_native_password
--      | -       | -       | 'impossible'@'localhost'           | CREATE USER ME IDENTIFIED VIA mysql_native_password USING 'invalid'
--      | -       | -       | 'ed25519'@'localhost'              | INSTALL SONAME 'auth_ed25519'; CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('SECRET')
-?      | -       | -       | 'ed25519_empty'@'localhost'        | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('')
-?      | -       | -       | 'ed25519_nothing'@'localhost'      | CREATE USER ME IDENTIFIED VIA ed25519
-?      | -       | -       | 'ed25519_or_empty'@'localhost'     | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('SECRET') OR mysql_native_password
-11.6+ -      | - | -      | 'parsec'@'localhost'               | INSTALL SONAME 'auth_parsec'; CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('SECRET')
-11.6+ DANGER | - | -      | 'parsec_empty'@'localhost'         | CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('')
-11.6+ ?      | - | -      | 'parsec_nothing'@'localhost'       | CREATE USER ME IDENTIFIED VIA parsec
-11.8+ -      | - | -      | 'sha2'@'localhost'                 | INSTALL SONAME 'auth_mysql_sha2'; CREATE USER ME IDENTIFIED VIA caching_sha2_password USING PASSWORD('SECRET')
-11.8+ DANGER | - | -      | 'sha2_empty'@'localhost'           | CREATE USER ME IDENTIFIED VIA caching_sha2_password USING PASSWORD('')
+MariaDB -      | - | -    | 'socket'@'localhost'               | CREATE USER ME IDENTIFIED VIA unix_socket
+MariaDB -      | - | -    | 'socket_or_password'@'localhost'   | CREATE USER ME IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('SECRET')
+MariaDB DANGER | - | -    | 'socket_or_empty'@'localhost'      | CREATE USER ME IDENTIFIED VIA unix_socket OR mysql_native_password
+MariaDB -      | - | -    | 'impossible'@'localhost'           | CREATE USER ME IDENTIFIED VIA mysql_native_password USING 'invalid'
+MariaDB -      | - | -    | 'ed25519'@'localhost'              | INSTALL SONAME 'auth_ed25519'; CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('SECRET')
+MariaDB ?      | - | -    | 'ed25519_empty'@'localhost'        | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('')
+MariaDB ?      | - | -    | 'ed25519_nothing'@'localhost'      | CREATE USER ME IDENTIFIED VIA ed25519
+MariaDB ?      | - | -    | 'ed25519_or_empty'@'localhost'     | CREATE USER ME IDENTIFIED VIA ed25519 USING PASSWORD('SECRET') OR mysql_native_password
+MariaDB 11.6+ -      | - | - | 'parsec'@'localhost'            | INSTALL SONAME 'auth_parsec'; CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('SECRET')
+MariaDB 11.6+ DANGER | - | - | 'parsec_empty'@'localhost'      | CREATE USER ME IDENTIFIED VIA parsec USING PASSWORD('')
+MariaDB 11.6+ ?      | - | - | 'parsec_nothing'@'localhost'    | CREATE USER ME IDENTIFIED VIA parsec
+MariaDB 11.8+ -      | - | - | 'sha2'@'localhost'              | INSTALL SONAME 'auth_mysql_sha2'; CREATE USER ME IDENTIFIED VIA caching_sha2_password USING PASSWORD('SECRET')
+MariaDB 11.8+ DANGER | - | - | 'sha2_empty'@'localhost'        | CREATE USER ME IDENTIFIED VIA caching_sha2_password USING PASSWORD('')
+MySQL -              | - | - | 'socket'@'localhost'            | INSTALL PLUGIN auth_socket SONAME 'auth_socket.so'; CREATE USER ME IDENTIFIED WITH auth_socket
+MySQL -              | - | - | 'sha256'@'localhost'            | CREATE USER ME IDENTIFIED WITH sha256_password BY 'SECRET'
+MySQL DANGER         | - | - | 'sha256_empty'@'localhost'      | CREATE USER ME IDENTIFIED WITH sha256_password
+MySQL 8.0+ -         | - | - | 'sha2'@'localhost'              | CREATE USER ME IDENTIFIED WITH caching_sha2_password BY 'SECRET'
+MySQL 8.0+ DANGER    | - | - | 'sha2_empty'@'localhost'        | CREATE USER ME IDENTIFIED WITH caching_sha2_password BY ''
+MySQL 8.0+ -         | - | - | 'impossible'@'localhost'        | CREATE USER ME IDENTIFIED WITH caching_sha2_password AS '$A$005$THISISACOMBINATIONOFINVALIDSALTANDPASSWORDTHATMUSTNEVERBRBEUSED'
+MySQL 5.7-8.4 -      | - | - | 'native'@'localhost'            | CREATE USER ME IDENTIFIED WITH mysql_native_password BY 'SECRET'
+MySQL 5.7-8.4 DANGER | - | - | 'native_empty'@'localhost'      | CREATE USER ME IDENTIFIED WITH mysql_native_password
+
+# From version 9 on, MySQL does not have mysql_native_password any more. After an update, such an account is still in
+# the list, but nobody can log in to it. (In version 8.4 it is there, but it is off from the start.)
+MySQL 9.0+ -         | - | - | 'native_gone'@'localhost'       | CREATE USER ME; UPDATE mysql.user SET plugin = 'mysql_native_password' WHERE user = 'native_gone'; FLUSH PRIVILEGES
 
 # An account can also have two passwords.
--      | -       | -       | 'two_passwords'@'localhost'        | CREATE USER ME IDENTIFIED VIA mysql_native_password USING PASSWORD('SECRET') OR mysql_native_password USING PASSWORD('too SECRET')
-DANGER | -       | -       | 'password_or_empty'@'localhost'    | CREATE USER ME IDENTIFIED VIA mysql_native_password USING PASSWORD('SECRET') OR mysql_native_password
+MariaDB -      | - | -    | 'two_passwords'@'localhost'        | CREATE USER ME IDENTIFIED VIA mysql_native_password USING PASSWORD('SECRET') OR mysql_native_password USING PASSWORD('too SECRET')
+MariaDB DANGER | - | -    | 'password_or_empty'@'localhost'    | CREATE USER ME IDENTIFIED VIA mysql_native_password USING PASSWORD('SECRET') OR mysql_native_password
+MySQL 8.0+ -   | - | -    | 'two_passwords'@'localhost'        | CREATE USER ME IDENTIFIED BY 'too SECRET'; ALTER USER ME IDENTIFIED BY 'SECRET' RETAIN CURRENT PASSWORD
 
 # Too much access
 -      | DANGER  | -       | 'can_super'@'localhost'            | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SUPER ON *.* TO ME
@@ -47,14 +63,28 @@ DANGER | -       | -       | 'password_or_empty'@'localhost'    | CREATE USER ME
 -      | DANGER  | -       | 'can_share'@'localhost'            | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SELECT ON *.* TO ME WITH GRANT OPTION
 -      | DANGER  | -       | 'can_change'@'localhost'           | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT UPDATE ON *.* TO ME
 -      | DANGER  | -       | 'can_change_mysql'@'localhost'     | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT INSERT ON mysql.* TO ME
-10.5+ - | DANGER | -       | 'can_act_as_others'@'localhost'    | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SET USER ON *.* TO ME
+MariaDB 10.5+ - | DANGER | - | 'can_act_as_others'@'localhost'  | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SET USER ON *.* TO ME
+MySQL 8.0-8.3 - | DANGER | - | 'can_act_as_others'@'localhost'  | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SET_USER_ID ON *.* TO ME
+MySQL 8.4+    - | DANGER | - | 'can_act_as_others'@'localhost'  | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SET_ANY_DEFINER ON *.* TO ME
+MySQL 8.0+    - | DANGER | - | 'can_change_settings'@'localhost' | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SYSTEM_VARIABLES_ADMIN ON *.* TO ME
+MySQL 8.0+    - | DANGER | - | 'can_give_roles'@'localhost'     | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ROLE_ADMIN ON *.* TO ME
 -      | WARNING | -       | 'can_read'@'localhost'             | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SELECT ON *.* TO ME
 -      | WARNING | -       | 'can_read_mysql'@'localhost'       | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT SELECT ON mysql.* TO ME
 -      | WARNING | -       | 'can_stop'@'%'                     | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT PROCESS, SHUTDOWN ON *.* TO ME
 -      | -       | -       | 'website'@'localhost'              | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON practice_website.* TO ME
 -      | -       | -       | 'admin_locked'@'localhost'         | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON *.* TO ME; ALTER USER ME ACCOUNT LOCK
-# Nobody can log in as a role.
+
+# A role is a group of rights. Nobody can log in as a role, but an account that has one can use all its rights.
+# MySQL 5.7 has no roles, so there the test leaves out these lines.
 -      | -       | -       | 'admin_role'                       | CREATE ROLE ME; GRANT ALL ON *.* TO ME
+-      | -       | -       | 'outer_role'                       | CREATE ROLE ME; GRANT admin_role TO ME
+-      | -       | -       | 'mysql_role'                       | CREATE ROLE ME; GRANT SELECT ON mysql.* TO ME
+-      | -       | -       | 'website_role'                     | CREATE ROLE ME; GRANT ALL ON practice_website.* TO ME
+-      | DANGER  | -       | 'admin_with_role'@'localhost'      | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT admin_role TO ME
+-      | DANGER  | DANGER  | 'admin_role_in_role'@'%'           | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT website_role TO ME; GRANT outer_role TO ME
+DANGER | DANGER  | WARNING | 'admin_role_empty'@'10.0.0.5'      | CREATE USER ME; GRANT admin_role TO ME
+-      | WARNING | -       | 'can_read_with_role'@'localhost'   | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT mysql_role TO ME
+-      | -       | -       | 'website_with_role'@'localhost'    | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT website_role TO ME
 
 # Admin accounts for other computers
 -      | DANGER  | DANGER  | 'admin_anywhere'@'%'               | CREATE USER ME IDENTIFIED BY 'SECRET'; GRANT ALL ON *.* TO ME

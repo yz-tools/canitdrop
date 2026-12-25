@@ -1,5 +1,5 @@
 import java.sql.Connection;
-import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -27,6 +27,16 @@ public class AiLoginTest {
     // From good to bad.
     private static final List<String> LEVELS = List.of("INFO", "WARNING", "CHECK BY HAND", "DANGER");
 
+    // A view is a saved question. People can use it like a table, but it has no data of its own.
+    private static final String VIEW = "shop.price_list";
+
+    // MySQL 9.7 and newer have another kind of view. It shows and changes each row as one piece of text (JSON).
+    private static final String CARDS = "shop.product_cards";
+    private static final String ONE_CARD = "'{\"_id\": 1, \"name\": \"new\"}'";
+
+    // Accounts that have less rights than the tool thinks. Their names start with this.
+    private static final String LESS = "ai_less_";
+
     /** A practice table: the columns to try, and the commands that make it again after a test has broken it. */
     private record Table(String name, List<String> columns, List<String> commands) {
     }
@@ -39,7 +49,7 @@ public class AiLoginTest {
             table("shop.orders", "id INT PRIMARY KEY, customer_id INT", "(1, 1), (2, 2)"),
             table("shop_old.orders", "id INT PRIMARY KEY, customer_id INT", "(1, 1)"),
             table("one_shop.only_one", "id INT PRIMARY KEY, name VARCHAR(50)", "(1, 'a')"),
-            new Table("shop.price_list", List.of("id", "name"),
+            new Table(VIEW, List.of("id", "name"),
                     List.of("CREATE OR REPLACE VIEW shop.price_list AS SELECT id, name FROM shop.products"))));
 
     private AiLoginTest(Practice practice) {
@@ -62,11 +72,24 @@ public class AiLoginTest {
         if (!others.isEmpty()) {
             throw new IllegalStateException("Stopped, because this is not an empty practice database: " + others);
         }
-        // MariaDB lets every account use the database "test". Some installations leave that out.
+        // MariaDB lets every account use the database "test". Old versions of MySQL did that too, and it stays after
+        // an update. A new MySQL does not have it, so make it in the same way.
+        if (practice.isMySql("5.7")) {
+            practice.run("CREATE DATABASE test");
+            practice.run("INSERT INTO mysql.db (host, db, user, select_priv, insert_priv, update_priv, delete_priv,"
+                    + " create_priv, drop_priv, references_priv, index_priv, alter_priv) VALUES"
+                    + " ('%', 'test', '', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y', 'Y')");
+            practice.run("FLUSH PRIVILEGES");
+        }
         if (practice.ask("SELECT db FROM mysql.db WHERE db = 'test' AND user IN ('', 'PUBLIC')").isEmpty()) {
             throw new IllegalStateException("Stopped, because this database has no open database \"test\"");
         }
 
+        if (practice.isMySql("9.7")) {
+            tables.add(new Table(CARDS, List.of("data"), List.of("CREATE OR REPLACE JSON DUALITY VIEW " + CARDS
+                    + " AS SELECT JSON_DUALITY_OBJECT(WITH (INSERT, UPDATE, DELETE) '_id': id, 'name': name)"
+                    + " FROM shop.products")));
+        }
         makeShop();
         List<String[]> accounts = makeAccounts(practice.readList(file));
         round(accounts, "the database \"test\" is open for everyone, but empty", "INFO");
@@ -74,9 +97,8 @@ public class AiLoginTest {
         makeOpenTables();
         round(accounts, "there is a table in the database \"test\"", "INFO");
 
-        if (practice.version >= 1011) {
-            practice.run("DROP DATABASE test");
-            tables.removeIf(table -> table.name().startsWith("test."));
+        if (practice.isMariaDb("10.11")) {
+            closeOpenDatabase();
             practice.run("GRANT SELECT ON shop_old.* TO PUBLIC");
             round(accounts, "everyone can read a database", "WARNING");
             // With only DELETE here, the tool does not notice that ai_mix_alter can also change this table.
@@ -97,11 +119,45 @@ public class AiLoginTest {
             practice.run("GRANT EXECUTE ON PROCEDURE shop.wipe TO PUBLIC");
             round(accounts, "everyone can start a program that deletes data", "CHECK BY HAND");
         }
+        if (practice.isMySql("8.0")) {
+            // MySQL can give a role to everyone too. The setting for that is called mandatory_roles.
+            closeOpenDatabase();
+            accounts.removeIf(account -> !account[0].equals("INFO"));
+            practice.run("SET GLOBAL mandatory_roles = 'reads_all'");
+            round(accounts, "everyone has a role that can read every database", "WARNING");
+            practice.run("SET GLOBAL mandatory_roles = 'writer'");
+            round(accounts, "everyone has a role that can delete data", "DANGER");
+            practice.run("SET GLOBAL mandatory_roles = 'runner'");
+            round(accounts, "everyone has a role that can start a program that deletes data", "CHECK BY HAND");
+            practice.run("SET GLOBAL mandatory_roles = ''");
+
+            // With this setting, the database can take a right away again for one database. The tool leaves that out,
+            // so it can say too much. It should never say too little. Names with a % are only a name then.
+            practice.run("SET GLOBAL partial_revokes = ON");
+            round(makeAccounts(List.of(
+                    lessRights("WARNING", "read", "GRANT SELECT ON *.* TO ME; REVOKE SELECT ON shop.* FROM ME"),
+                    lessRights("DANGER", "delete",
+                            "GRANT SELECT, DELETE ON *.* TO ME; REVOKE DELETE ON shop.* FROM ME"),
+                    lessRights("DANGER", "admin", "GRANT ALL ON *.* TO ME; REVOKE ALL ON mysql.* FROM ME"),
+                    lessRights("WARNING", "name", "GRANT SELECT ON `shop%`.* TO ME"),
+                    lessRights("WARNING", "role", "CREATE ROLE less; GRANT SELECT ON *.* TO less;"
+                            + " REVOKE SELECT ON shop.* FROM less; GRANT less TO ME"))),
+                    "some rights are taken away again", "INFO");
+        }
+    }
+
+    private static String[] lessRights(String expected, String name, String commands) {
+        return new String[] {expected, LESS + name, commands};
+    }
+
+    private void closeOpenDatabase() throws SQLException {
+        practice.run("DROP DATABASE test");
+        tables.removeIf(table -> table.name().startsWith("test."));
     }
 
     private static Table table(String name, String columns, String rows) {
         return new Table(name, Stream.of(columns.split(", ")).map(column -> column.split(" ")[0]).toList(),
-                List.of("CREATE OR REPLACE TABLE " + name + " (" + columns + ")",
+                List.of("DROP TABLE IF EXISTS " + name, "CREATE TABLE " + name + " (" + columns + ")",
                         "INSERT INTO " + name + " VALUES " + rows));
     }
 
@@ -144,6 +200,9 @@ public class AiLoginTest {
             }
             for (String command : line[2].split("; ")) {
                 if (!command.isEmpty()) {
+                    if (practice.isMySql("8.0")) {
+                        command = command.replaceFirst("(SET DEFAULT ROLE \\S+) FOR", "$1 TO"); // it uses another word
+                    }
                     practice.run(Practice.fill(Practice.fill(command, "OTHER", other), "ME", me));
                 }
             }
@@ -179,7 +238,7 @@ public class AiLoginTest {
         for (String[] account : accounts) {
             String[] expected = account[0].replace("LIMIT ", "").split(" / ");
             boolean isLimit = account[0].startsWith("LIMIT");
-            boolean canBeTooStrict = account[2].contains("DENY ");
+            boolean canBeTooStrict = account[2].contains("DENY ") || account[1].startsWith(LESS);
             for (int i = 0; i < expected.length; i++) {
                 if (!expected[i].equals("locked")) {
                     boolean elsewhere = i == 1;
@@ -203,13 +262,15 @@ public class AiLoginTest {
         // 1. Ask the tool. That should not change anything, and it should not start any program.
         DatabaseChecks checks = new MySqlChecks();
         AiAccountRules.Answer answer;
-        String before = fingerprint();
+        Map<String, String> before = fingerprint();
         try (Connection connection = checks.logIn(Practice.HOST, port, user, Practice.PASSWORD)) {
             answer = checks.findWhatAiCanDo(connection);
             practice.check(Practice.ask(connection, "SELECT @program_ran").get(0) == null,
                     who + ": the tool started a program");
         }
-        practice.check(before.equals(fingerprint()), who + ": the tool changed something");
+        Map<String, String> after = fingerprint();
+        practice.check(before.equals(after),
+                who + ": the tool changed something. Before: " + before + ", after: " + after);
         if (!answer.command().isEmpty()) {
             for (String command : answer.command().split("(?<=;) ")) {
                 practice.check(!practice.ask(command).isEmpty(), who + ": the command of the tool shows nothing");
@@ -258,8 +319,7 @@ public class AiLoginTest {
     }
 
     private static Connection open(String user, String port, String role) throws SQLException {
-        Connection ai = DriverManager.getConnection(
-                "jdbc:mariadb://" + Practice.HOST + ":" + port + "/", user, Practice.PASSWORD);
+        Connection ai = Practice.open(port, user, Practice.PASSWORD);
         if (!role.isEmpty()) {
             try (Statement statement = ai.createStatement()) {
                 statement.execute("SET ROLE " + role);
@@ -270,13 +330,18 @@ public class AiLoginTest {
     }
 
     /** The roles that this account can switch on. The empty name in front means: just log in. */
-    private static List<String> findRoles(String user, String port) throws SQLException {
+    private List<String> findRoles(String user, String port) throws SQLException {
         List<String> roles = new ArrayList<>(List.of(""));
+        if (!practice.hasRoles()) {
+            return roles;
+        }
+        String name = practice.isMySql("8.0") ? "CONCAT('`', role_name, '`@`', role_host, '`')"
+                : "CONCAT('`', role_name, '`')";
         try (Connection ai = open(user, port, "")) {
-            for (String role : Practice.ask(ai, "SELECT role_name FROM information_schema.applicable_roles")) {
+            for (String role : Practice.ask(ai, "SELECT " + name + " FROM information_schema.applicable_roles")) {
                 try (Statement statement = ai.createStatement()) {
-                    statement.execute("SET ROLE `" + role + "`");
-                    roles.add("`" + role + "`");
+                    statement.execute("SET ROLE " + role);
+                    roles.add(role);
                 } catch (SQLException e) {
                     // This role is inside another role. It switches on together with that one.
                 }
@@ -302,14 +367,15 @@ public class AiLoginTest {
 
     private String tryTable(Connection ai, Table table) throws SQLException {
         String name = table.name();
-        boolean isView = name.equals("shop.price_list");
+        boolean isView = isView(name);
+        String value = name.equals(CARDS) ? ONE_CARD : "7";
         boolean read = false;
         boolean add = false;
         boolean change = false;
         for (String column : table.columns()) {
             read |= isAllowed(ai, "SELECT " + column + " FROM " + name + " LIMIT 1");
-            add |= isAllowed(ai, "INSERT INTO " + name + " (" + column + ") VALUES (999)");
-            change |= isAllowed(ai, "UPDATE " + name + " SET " + column + " = 7");
+            add |= isAllowed(ai, "INSERT INTO " + name + " (" + column + ") VALUES (" + value + ")");
+            change |= isAllowed(ai, "UPDATE " + name + " SET " + column + " = " + value);
         }
         boolean delete = isAllowed(ai, "DELETE FROM " + name);
         // Who may change how a table is built, can also remove a column, with everything in it.
@@ -320,6 +386,10 @@ public class AiLoginTest {
         }
         return (read ? "r" : "") + (add ? "a" : "") + (change || alter ? "c" : "")
                 + (delete || alter || drop ? "d" : "");
+    }
+
+    private static boolean isView(String table) {
+        return table.equals(VIEW) || table.equals(CARDS);
     }
 
     /** Tries one command, and takes it back. */
@@ -345,21 +415,21 @@ public class AiLoginTest {
         return !before.equals(practice.ask("SELECT COUNT(*) FROM trap.calls"));
     }
 
-    /** A number for everything in the database, also for the accounts. If something changes, this changes too. */
-    private String fingerprint() throws SQLException {
+    /** A number for each table in the database, also for the accounts. If something changes, its number changes too. */
+    private Map<String, String> fingerprint() throws SQLException {
         String names = String.join(", ", practice.ask("SELECT CONCAT('`', table_schema, '`.`', table_name, '`')"
                 + " FROM information_schema.tables WHERE table_type = 'BASE TABLE'"
                 + " AND table_schema NOT IN ('information_schema', 'performance_schema')"
                 + " AND table_name NOT IN ('general_log', 'slow_log', 'table_stats', 'index_stats', 'column_stats',"
                 + " 'innodb_index_stats', 'innodb_table_stats')")); // the database itself writes in these
-        StringBuilder result = new StringBuilder();
+        Map<String, String> result = new TreeMap<>();
         try (Statement statement = practice.admin.createStatement();
-             var row = statement.executeQuery("CHECKSUM TABLE " + names)) {
+             ResultSet row = statement.executeQuery("CHECKSUM TABLE " + names)) {
             while (row.next()) {
-                result.append(row.getString(1)).append(' ').append(row.getString(2)).append('\n');
+                result.put(row.getString(1), row.getString(2));
             }
         }
-        return result.toString();
+        return result;
     }
 
     /** The answer should never be better than what the account can really do. */
@@ -379,14 +449,17 @@ public class AiLoginTest {
             String said = claim(answer.can(), table);
             boolean right;
             if (said.contains("?")) {
-                right = can.matches(".*[acd].*"); // "change data in every database" does not say how
+                // "change data in every database" does not say how
+                right = canBeTooStrict || can.matches(".*[acd].*");
             } else if (canBeTooStrict) {
                 right = can.chars().allMatch(action -> said.indexOf(action) >= 0);
             } else if (isUnclear) {
                 right = said.chars().allMatch(action -> can.indexOf(action) >= 0);
             } else {
                 // The right to change how tables are built does nothing with a view, and a view has no data of its own.
-                right = said.equals(can) || said.equals("cd") && can.isEmpty() && table.equals("shop.price_list");
+                // MySQL 8 also protects a view that an admin made, so the right to delete does nothing with it either.
+                right = said.equals(can) || isView(table) && can.isEmpty()
+                        && (said.equals("cd") || said.equals("d") && practice.isMySql("8.0"));
             }
             practice.check(right, who + ", " + table + ": the tool says '" + said + "', but really '" + can + "'");
         });

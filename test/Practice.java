@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -23,14 +24,16 @@ public class Practice implements AutoCloseable {
     // All practice accounts get this password. It is a new one each time.
     static final String PASSWORD = UUID.randomUUID().toString();
 
-    // For example 10.11+ in front of a line: only for this version of MariaDB, and for newer ones.
-    private static final Pattern FROM_VERSION = Pattern.compile("(\\d+)\\.(\\d+)\\+\\s+(.*)");
+    // In front of a line of a list. MariaDB: only for that database. MariaDB 10.5+: only from this version on.
+    // MySQL 8.0-8.3: only for these versions.
+    private static final Pattern ONLY_FOR = Pattern.compile("(MySQL|MariaDB)(?: ([\\d.]+)(?:\\+|-([\\d.]+)))?\\s+(.*)");
 
     final Connection admin;
     final String adminName = "root";
     final String adminPassword = System.getenv().getOrDefault("PRACTICE_ROOT_PASSWORD", "");
     final String port;
-    final int version;
+    private final String product;
+    private final int version;
     private int compared = 0;
     private int wrong = 0;
 
@@ -39,11 +42,41 @@ public class Practice implements AutoCloseable {
 
     Practice(String port) throws SQLException {
         this.port = port;
-        admin = DriverManager.getConnection("jdbc:mariadb://" + HOST + ":" + port + "/", adminName, adminPassword);
+        admin = open(port, adminName, adminPassword);
         String text = ask("SELECT VERSION()").get(0);
-        System.out.println("The database: " + text);
-        String[] numbers = text.split("[.-]");
-        version = Integer.parseInt(numbers[0]) * 100 + Integer.parseInt(numbers[1]);
+        product = text.contains("MariaDB") ? "MariaDB" : "MySQL";
+        version = number(text);
+        System.out.println("The database: " + product + " " + text);
+    }
+
+    /** Is this MySQL, and at least this version? */
+    boolean isMySql(String from) {
+        return product.equals("MySQL") && version >= number(from);
+    }
+
+    /** Is this MariaDB, and at least this version? */
+    boolean isMariaDb(String from) {
+        return product.equals("MariaDB") && version >= number(from);
+    }
+
+    /** A role is a group of rights. Old versions of MySQL do not have those. */
+    boolean hasRoles() {
+        return isMariaDb("10.0") || isMySql("8.0");
+    }
+
+    /** Turns 10.11 into 1011, and 8.4.13 into 804. */
+    private static int number(String version) {
+        String[] parts = version.split("[.-]");
+        return Integer.parseInt(parts[0]) * 100 + Integer.parseInt(parts[1]);
+    }
+
+    /** Logs in the way a normal program does, and not the way the tool does. */
+    static Connection open(String port, String user, String password) throws SQLException {
+        Properties login = new Properties();
+        login.setProperty("user", user);
+        login.setProperty("password", password);
+        login.setProperty("allowPublicKeyRetrieval", "true"); // MySQL wants this if the connection is not encrypted
+        return DriverManager.getConnection("jdbc:mariadb://" + HOST + ":" + port + "/", login);
     }
 
     /** Runs one command as the admin. */
@@ -68,18 +101,21 @@ public class Practice implements AutoCloseable {
         return answers;
     }
 
-    /** Reads a list of accounts. It leaves out the lines for newer versions of the database than this one. */
+    /** Reads a list of accounts. It leaves out the lines that are not for this database. */
     List<String[]> readList(String file) throws IOException {
         List<String[]> lines = new ArrayList<>();
         for (String line : Files.readAllLines(Path.of(file))) {
-            Matcher from = FROM_VERSION.matcher(line);
-            if (from.matches()) {
-                if (version < Integer.parseInt(from.group(1)) * 100 + Integer.parseInt(from.group(2))) {
+            Matcher only = ONLY_FOR.matcher(line);
+            if (only.matches()) {
+                if (!only.group(1).equals(product) || only.group(2) != null && version < number(only.group(2))
+                        || only.group(3) != null && version > number(only.group(3))) {
                     continue;
                 }
-                line = from.group(3);
+                line = only.group(4);
             }
-            if (!line.isBlank() && !line.startsWith("#")) {
+            // CREATE ROLE writer, or GRANT writer TO ME. A normal right also says ON what.
+            boolean needsRole = line.matches("ROLE .*|.*(CREATE ROLE|GRANT \\S+ TO) .*");
+            if (!line.isBlank() && !line.startsWith("#") && (hasRoles() || !needsRole)) {
                 lines.add(line.split("\\s*\\|\\s*", -1));
             }
         }
@@ -101,7 +137,7 @@ public class Practice implements AutoCloseable {
         }
         try {
             for (String line : ask(connection, question)) {
-                System.out.println("       " + line.replaceAll("(PASSWORD|USING) '[^']*'", "$1 '...'"));
+                System.out.println("       " + line.replaceAll("(PASSWORD|USING|AS) '[^']*'", "$1 '...'"));
             }
         } catch (SQLException e) {
             System.out.println("       " + e.getMessage());
