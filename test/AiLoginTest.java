@@ -420,9 +420,14 @@ public class AiLoginTest {
         String names = String.join(", ", practice.ask("SELECT CONCAT('`', table_schema, '`.`', table_name, '`')"
                 + " FROM information_schema.tables WHERE table_type = 'BASE TABLE'"
                 + " AND table_schema NOT IN ('information_schema', 'performance_schema')"
+                // The database itself writes in these.
                 + " AND table_name NOT IN ('general_log', 'slow_log', 'table_stats', 'index_stats', 'column_stats',"
-                + " 'innodb_index_stats', 'innodb_table_stats')")); // the database itself writes in these
+                + " 'innodb_index_stats', 'innodb_table_stats', 'gtid_executed')"));
         Map<String, String> result = new TreeMap<>();
+        if (practice.isMySql("5.7")) {
+            // MySQL can also give every change a number. Newer versions do that from the start.
+            result.put("numbers of the changes", practice.ask("SELECT @@GLOBAL.gtid_executed").get(0));
+        }
         try (Statement statement = practice.admin.createStatement();
              ResultSet row = statement.executeQuery("CHECKSUM TABLE " + names)) {
             while (row.next()) {
