@@ -70,7 +70,7 @@ INFO is not a promise that everything is safe.
 - The tool only checks the login that you type. If your AI can find another login, for example in a file on your computer, it can use that one too.
 - In rare cases it does not see a right that comes from a second account with the same name.
 - It does not see if reading a view (a saved question) writes a file on the database computer.
-- It is tested with MySQL 8.4 and MariaDB 10.4, on Windows 11 and Ubuntu 24.04, with Java 17, 21, 25 and 26. It is not tested on a Mac yet.
+- It is tested on Windows, Linux and a Mac, with Java 17, 21, 25 and 26, and with MySQL 8.0 and 8.4 and MariaDB 10.4 (not every combination). Other versions are not tested.
 - It does not work with other databases, such as PostgreSQL, SQL Server or SQLite.
 
 So always keep a good backup.
@@ -82,6 +82,8 @@ At the end, the tool can also check all other accounts of your database. That ne
 - accounts without a password
 - accounts with more access than they may need
 - admin accounts that can log in from other computers
+
+Some admin accounts belong to the system itself, such as `debian-sys-maint` on Ubuntu. The tool tells you to leave those alone. A hosting company can have its own admin accounts too, and the tool does not know those. So ask the company before you change an account that you do not know.
 
 ## A problem or an idea?
 
