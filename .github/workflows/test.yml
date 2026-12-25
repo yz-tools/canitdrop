@@ -148,6 +148,8 @@ jobs:
           # ---- 3. The tests, with the file that people download ----
           # A normal window on Windows cannot show Chinese letters. Then the tool should say that it leaves a table out.
           [ $RUNNER_OS = Windows ] && letters="Not in the list: 1 table" || letters="Practice_Shop.商品"
+          # Ubuntu makes its own admin account for the database. The tool should not call that a danger.
+          [ $RUNNER_OS = Linux ] && normal="[INFO] debian-sys-maint" || normal="[INFO] root"
           printf '**%s**\n\n' "${{ matrix.computer }}" >> "$GITHUB_STEP_SUMMARY"
           cd "my downloads"
           for version in 17 21 25; do
@@ -161,7 +163,7 @@ jobs:
               "or press Enter to skip:" 1,2 "Name for the new account" "" \
               "or press Enter to stop:" y "Admin user [root]:" "" "Password (hidden" "$password"
             check "an AI that can change data, and the other accounts" 0 \
-              "[DANGER] Your AI can change and delete data." "$letters" "[DANGER] website" "What to do now"
+              "[DANGER] Your AI can change and delete data." "$letters" "[DANGER] website" "$normal" "What to do now"
 
             # The tool also wrote commands for a safer login. Use them, and then check that login.
             tr -d '\r' < screen | grep -E "^(CREATE USER|GRANT SELECT ON) " > commands.sql
