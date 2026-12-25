@@ -131,6 +131,7 @@ jobs:
 
           # Looks at the last test. First the name of the test, then how the tool should end (0 is without an error),
           # and then every text that should be on the screen. A password should never be there.
+          # The results go into GITHUB_STEP_SUMMARY. GitHub shows that file on the page of this test.
           check() {
             local result=ok
             [ "$(cat ended)" = "$2" ] || result="WRONG (it ended with $(cat ended))"
@@ -138,7 +139,7 @@ jobs:
               grep -F "$text" screen > /dev/null || result="WRONG (not on the screen: $text)"
             done
             ! grep -F "$password" screen > /dev/null || result="WRONG (a password is on the screen)"
-            echo "$result: $java, $1" >> results
+            echo "- $result: $java, $1" >> "$GITHUB_STEP_SUMMARY"
             echo "::group::$result: $java, $1"
             cat screen
             echo "::endgroup::"
@@ -147,6 +148,7 @@ jobs:
           # ---- 3. The tests, with the file that people download ----
           # A normal window on Windows cannot show Chinese letters. Then the tool should say that it leaves a table out.
           [ $RUNNER_OS = Windows ] && letters="Not in the list: 1 table" || letters="Practice_Shop.商品"
+          printf '**%s**\n\n' "${{ matrix.computer }}" >> "$GITHUB_STEP_SUMMARY"
           cd "my downloads"
           for version in 17 21 25; do
             use_java $version
@@ -186,16 +188,15 @@ jobs:
           cd ..
           use_java 25
           java MakeOneFile.java
-          unzip -q canitdrop.jar -d from-code
-          unzip -q "my downloads/canitdrop.jar" -d from-download
-          if diff -r --strip-trailing-cr from-code from-download; then
+          mkdir from-code from-download
+          (cd from-code && jar xf ../canitdrop.jar)
+          (cd from-download && jar xf "../my downloads/canitdrop.jar")
+          if git diff --no-index --ignore-cr-at-eol --stat from-code from-download; then
             result="ok: $java, the download has exactly the same content as a file made from this code"
           else
             result="different: $java, the download and the code. After a change in the code, that is normal."
           fi
-          echo "$result" >> "my downloads/results"
+          echo "- $result" >> "$GITHUB_STEP_SUMMARY"
 
-          # ---- 5. Show the results, also on the page of this test ----
-          cat "my downloads/results"
-          { echo "**${{ matrix.computer }}**"; echo; sed 's/^/- /' "my downloads/results"; } >> "$GITHUB_STEP_SUMMARY"
-          ! grep "^WRONG" "my downloads/results" > /dev/null
+          cat "$GITHUB_STEP_SUMMARY"
+          ! grep WRONG "$GITHUB_STEP_SUMMARY" > /dev/null
