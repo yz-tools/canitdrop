@@ -79,6 +79,8 @@ public class AiLoginTest {
             tables.removeIf(table -> table.name().startsWith("test."));
             practice.run("GRANT SELECT ON shop_old.* TO PUBLIC");
             round(accounts, "everyone can read a database", "WARNING");
+            // With only DELETE here, the tool does not notice that ai_mix_alter can also change this table.
+            // That is the same limit as for ai_mix_unseen in the list. The answer is DANGER in both cases.
             practice.run("GRANT UPDATE, DELETE ON shop.orders TO PUBLIC");
             round(accounts, "everyone can change and delete the data in a table", "DANGER");
             practice.run("REVOKE SELECT ON shop_old.* FROM PUBLIC");
