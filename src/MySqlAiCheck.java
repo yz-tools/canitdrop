@@ -25,7 +25,8 @@ public class MySqlAiCheck {
     // Someone can only see a table or a program with at least one of these rights on it.
     private static final Set<String> TABLE_RIGHTS = Set.of("SELECT", "INSERT", "UPDATE", "DELETE", "DROP", "ALTER",
             "CREATE", "INDEX", "REFERENCES", "TRIGGER", "CREATE VIEW", "SHOW VIEW", "DELETE HISTORY", "GRANT OPTION");
-    private static final Set<String> PROGRAM_RIGHTS = Set.of("EXECUTE", "CREATE ROUTINE", "ALTER ROUTINE");
+    private static final Set<String> PROGRAM_RIGHTS = Set.of(
+            "EXECUTE", "CREATE ROUTINE", "ALTER ROUTINE", "SHOW CREATE ROUTINE");
 
     // These two hold facts about the database itself, and none of your data.
     private static final String NOT_BUILT_IN =
@@ -35,7 +36,7 @@ public class MySqlAiCheck {
     private static final Set<String> NOT_FOR_AI = Set.of("mysql", "sys");
 
     /** What to do with each row of an answer. */
-    private interface RowReader {
+    interface RowReader {
         void read(ResultSet row) throws SQLException;
     }
 
@@ -64,11 +65,6 @@ public class MySqlAiCheck {
 
     /** Adds everything this login may do at this moment. */
     private static void addRights(Connection connection, AiAccess access) throws SQLException {
-        // 1. The account's own list of rights.
-        ask(connection, "SHOW GRANTS", row -> GrantLine.addTo(access, row.getString(1)));
-
-        // 2. That list is not always complete. The database can add rights from somewhere else, for example for
-        //    a database that is open to every account. So ask for every table what is really allowed.
         List<Place> tables = new ArrayList<>();
         List<Place> views = new ArrayList<>();
         ask(connection, "SELECT table_schema, table_name, table_type FROM information_schema.tables" + NOT_BUILT_IN,
@@ -79,6 +75,12 @@ public class MySqlAiCheck {
                         views.add(table);
                     }
                 });
+
+        // 1. The account's own list of rights.
+        ask(connection, "SHOW GRANTS", row -> GrantLine.addTo(access, row.getString(1), tables));
+
+        // 2. That list is not always complete. The database can add rights from somewhere else, for example for
+        //    a database that is open to every account. So ask for every table what is really allowed.
         Map<Place, String> columns = new HashMap<>();
         ask(connection, "SELECT table_schema, table_name, MIN(column_name) FROM information_schema.columns"
                 + NOT_BUILT_IN + " GROUP BY table_schema, table_name",
@@ -148,7 +150,7 @@ public class MySqlAiCheck {
         }
     }
 
-    private static void ask(Connection connection, String question, RowReader reader) throws SQLException {
+    static void ask(Connection connection, String question, RowReader reader) throws SQLException {
         try (Statement statement = connection.createStatement();
              ResultSet row = statement.executeQuery(question)) {
             while (row.next()) {

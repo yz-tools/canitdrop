@@ -40,6 +40,16 @@ public class SystemAccounts {
                     "No password works for it now, so nobody can steal or guess one.",
                     "Leave this account as it is, and do not give it a password.", "");
         }
+        // Homebrew is a program that installs other programs on a Mac.
+        if (account.endsWith("'@'localhost'")
+                && readOne(connection, "SELECT @@version_comment").equals("Homebrew")
+                && noPasswordWorks(readOne(connection, "SHOW CREATE USER " + account))) {
+            return new Finding("INFO", account,
+                    "Homebrew makes such an account for the person who installs MariaDB. Then full access is normal.",
+                    "No password works for it now, so nobody can steal or guess one.",
+                    "Is this not your own name on this Mac? Then find out who uses it.\n"
+                            + "Do not give this account a password.", "");
+        }
         return null;
     }
 

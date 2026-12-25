@@ -46,7 +46,9 @@ public class Report {
         for (List<Finding> group : join(findings)) {
             Finding first = group.get(0);
             System.out.println("[" + first.level() + "] " + name(first));
-            printPart("Login:", showPlaces(group.stream().map(Report::host).toList()));
+            if (!first.account().equals(AccessRules.EVERYONE)) {
+                printPart("Login:", showPlaces(group.stream().map(Report::host).toList()));
+            }
             if (first.level().equals("INFO")) {
                 // INFO is only good to know, so the report must not call it a problem.
                 printPart("Note:", first.problem());

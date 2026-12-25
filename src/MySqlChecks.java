@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -22,7 +23,7 @@ public class MySqlChecks implements DatabaseChecks {
     // Login methods that use a password. With these, an empty password is a real danger.
     private static final Set<String> PASSWORD_LOGINS = Set.of(
             "", "mysql_native_password", "mysql_old_password",
-            "caching_sha2_password", "sha256_password", "ed25519");
+            "caching_sha2_password", "sha256_password", "ed25519", "parsec");
 
     // Login methods that trust the computer's own login. With these, no password is normal.
     private static final Set<String> COMPUTER_LOGINS = Set.of(
@@ -84,28 +85,39 @@ public class MySqlChecks implements DatabaseChecks {
 
     @Override
     public List<Finding> findAccountsWithoutPassword(Connection connection) throws SQLException {
-        String sql = buildQuery(
+        boolean hasGlobalPriv = hasColumn(connection, "global_priv", "priv");
+        List<String> questions = new ArrayList<>();
+        questions.add(buildQuery(
                 hasColumn(connection, "user", "is_role"),
                 hasColumn(connection, "user", "account_locked"),
-                hasColumn(connection, "global_priv", "priv"));
-
-        List<Finding> findings = new ArrayList<>();
-        try (Statement statement = connection.createStatement();
-             ResultSet row = statement.executeQuery(sql)) {
-            while (row.next()) {
-                Finding finding = judge(row.getString("user"), row.getString("host"), row.getString("plugin"));
-                if (finding != null) {
-                    findings.add(finding);
+                hasGlobalPriv));
+        if (hasGlobalPriv) {
+            // In MariaDB an account can have more than one password. The question above only shows one of them.
+            MySqlAiCheck.ask(connection, "SELECT MAX(JSON_LENGTH(priv, '$.auth_or')) FROM mysql.global_priv", row -> {
+                for (int i = 0; i < row.getInt(1); i++) {
+                    questions.add(buildQueryForPassword(i));
                 }
-            }
+            });
         }
-        return findings;
+
+        Map<String, Finding> findings = new LinkedHashMap<>();
+        for (String question : questions) {
+            MySqlAiCheck.ask(connection, question, row -> {
+                Finding finding = judge(row.getString("user"), row.getString("host"), row.getString("plugin"),
+                        row.getString("authentication_string"));
+                if (finding != null) {
+                    // One for each account is enough, and the most serious one counts.
+                    findings.merge(finding.account(), finding, (one, two) -> one.level().equals("DANGER") ? one : two);
+                }
+            });
+        }
+        return List.copyOf(findings.values());
     }
 
     /** Builds the question for the database. MySQL and MariaDB store some details differently. */
     static String buildQuery(boolean hasRoles, boolean hasLockColumn, boolean hasGlobalPriv) {
-        String sql = "SELECT user, host, plugin FROM mysql.user"
-                + " WHERE (authentication_string IS NULL OR LENGTH(authentication_string) = 0)";
+        String sql = "SELECT user, host, plugin, authentication_string FROM mysql.user"
+                + " WHERE " + mayBeEmpty("plugin", "authentication_string", hasGlobalPriv);
         // MariaDB marks roles (groups of permissions) here. Nobody can log in as a role.
         // BINARY avoids a text format error that MariaDB can give.
         if (hasRoles) {
@@ -124,9 +136,26 @@ public class MySqlChecks implements DatabaseChecks {
         return sql + " ORDER BY user, host";
     }
 
-    /** Decides whether one account with an empty password is a problem. Returns null if it is fine. */
-    static Finding judge(String user, String host, String plugin) {
+    /** The same question for accounts of MariaDB with more than one password. The first one is number 0. */
+    private static String buildQueryForPassword(int number) {
+        String plugin = "JSON_VALUE(priv, '$.auth_or[" + number + "].plugin')";
+        String saved = "JSON_VALUE(priv, '$.auth_or[" + number + "].authentication_string')";
+        return "SELECT user, host, " + plugin + " AS plugin, " + saved + " AS authentication_string"
+                + " FROM mysql.global_priv WHERE " + plugin + " IS NOT NULL AND " + mayBeEmpty(plugin, saved, true)
+                + " AND IFNULL(JSON_VALUE(priv, '$.account_locked'), 0) <> 1 ORDER BY user, host";
+    }
+
+    /** Only reads the scrambled passwords that this tool needs: the empty ones, and those that hide an empty one. */
+    private static String mayBeEmpty(String plugin, String saved, boolean isNewMariaDb) {
+        return "(" + saved + " IS NULL OR LENGTH(" + saved + ") = 0"
+                // Newer MariaDB versions also scramble an empty password, if the account uses one of these.
+                + (isNewMariaDb ? " OR BINARY LOWER(" + plugin + ") IN ('ed25519', 'parsec')" : "") + ")";
+    }
+
+    /** Decides whether the password of one account is a problem. Returns null if it is fine. */
+    static Finding judge(String user, String host, String plugin, String savedPassword) {
         String login = plugin == null ? "" : plugin.toLowerCase();
+        String saved = savedPassword == null ? "" : savedPassword;
         String account = quote(user) + "@" + quote(host);
 
         if (COMPUTER_LOGINS.contains(login)) {
@@ -137,6 +166,16 @@ public class MySqlChecks implements DatabaseChecks {
                     "This account has no password saved and uses a login method this tool does not know: " + plugin,
                     "It may be safe, but the tool cannot tell.",
                     "Look up this login method and check that it is protected.", "");
+        }
+        EmptyPassword.Answer isEmpty = EmptyPassword.check(login, saved);
+        if (isEmpty == EmptyPassword.Answer.NO) {
+            return null;
+        }
+        if (isEmpty == EmptyPassword.Answer.CANNOT_TELL) {
+            return new Finding("CHECK BY HAND", account,
+                    "This tool cannot tell if this account has a password. Its login method is " + plugin + ".",
+                    "Without a password, others may be able to log in.",
+                    "Try to log in as this account without a password. That should not work.", "");
         }
         if (user == null || user.isEmpty()) {
             return new Finding("DANGER", account,
@@ -198,12 +237,43 @@ public class MySqlChecks implements DatabaseChecks {
         return result;
     }
 
+    /**
+     * MariaDB 10.11 and newer can give rights to everyone at once. It calls that PUBLIC, and keeps it like a role.
+     * The lists above leave out most of these rights.
+     */
+    private static AccessRules.Access readRightsOfEveryone(Connection connection) throws SQLException {
+        AiAccess everyone = new AiAccess("", "", "", "");
+        // Check 2 only looks at the whole server, and at the database with the accounts.
+        List<Place> tables = List.of(new Place("mysql", "user", null, false));
+        if (hasColumn(connection, "user", "is_role")) {
+            List<String> found = new ArrayList<>();
+            MySqlAiCheck.ask(connection, "SELECT user FROM mysql.user WHERE user = 'PUBLIC' AND BINARY is_role = 'Y'",
+                    row -> found.add(row.getString(1)));
+            if (!found.isEmpty()) {
+                MySqlAiCheck.ask(connection, "SHOW GRANTS FOR PUBLIC",
+                        row -> GrantLine.addTo(everyone, row.getString(1), tables));
+            }
+        }
+        Map<String, Set<String>> databaseRights = new TreeMap<>();
+        everyone.places.forEach((place, rights) -> {
+            if (place.isWholeDatabase()) {
+                databaseRights.put(place.database(), rights);
+            }
+        });
+        return new AccessRules.Access(
+                everyone.serverRights, everyone.serverRights.contains("GRANT OPTION"), databaseRights);
+    }
+
     @Override
     public List<Finding> findAccountsWithTooMuchAccess(Connection connection) throws SQLException {
         Set<String> withoutPassword = accountsWithoutPassword(connection);
         List<Finding> dangers = new ArrayList<>();
         List<Finding> warnings = new ArrayList<>();
         List<Finding> notes = new ArrayList<>();
+        Finding everyone = AccessRules.judge(AccessRules.EVERYONE, readRightsOfEveryone(connection));
+        if (everyone != null) {
+            (everyone.level().equals("DANGER") ? dangers : warnings).add(everyone);
+        }
         for (Map.Entry<String, AccessRules.Access> entry : readAccess(connection).entrySet()) {
             String account = quoteGrantee(entry.getKey());
             Finding finding = AccessRules.judge(account, entry.getValue());

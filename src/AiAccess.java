@@ -19,6 +19,10 @@ public class AiAccess {
     final Set<String> programs = new TreeSet<>();           // small programs that are stored in the database
     final Set<String> unclear = new LinkedHashSet<>();      // other things that this tool cannot judge
 
+    // MariaDB can give rights and roles to everyone at once. It calls that PUBLIC. A new account has them too.
+    final Set<String> openForEveryone = new TreeSet<>();    // the databases with such rights, or * for the whole server
+    final Set<String> rolesOfEveryone = new TreeSet<>();
+
     // The tables that the AI can see now. The ones of the database program itself are left out.
     final Set<Place> tables = new TreeSet<>(Comparator.comparing(Place::database).thenComparing(Place::table));
 

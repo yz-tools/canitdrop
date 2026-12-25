@@ -19,7 +19,7 @@ public class AiAccountRules {
     private static final Set<String> KNOWN_RIGHTS = Set.of(
             "SELECT", "INSERT", "UPDATE", "DELETE", "DROP", "ALTER",
             "SUPER", "CREATE USER", "FILE", "PROCESS", "SHUTDOWN",
-            "USAGE", "SHOW DATABASES", "SHOW VIEW", "CREATE TEMPORARY TABLES");
+            "USAGE", "SHOW DATABASES", "SHOW VIEW", "SHOW CREATE ROUTINE", "CREATE TEMPORARY TABLES");
 
     /** Always gives an answer, because "no problems found" would promise too much. */
     static Answer judge(AiAccess access) {
@@ -94,6 +94,9 @@ public class AiAccountRules {
             for (String role : access.roles) {
                 command += " SHOW GRANTS FOR " + role + ";";
             }
+        }
+        if (!access.openForEveryone.isEmpty()) {
+            command += " SHOW GRANTS FOR PUBLIC;";
         }
         return new Answer(level, inOneLine(level, access, isAdmin), access, can, unclear, why,
                 firstAdvice(access) + fix + whatTheCommandShows(access), command);
@@ -176,14 +179,23 @@ public class AiAccountRules {
         if (!access.typedUser.equals(access.user)) {
             advice += "First check if you typed the name as it is in your AI's settings. Capital letters matter.\n";
         }
+        List<String> open = new ArrayList<>();
         List<String> others = new ArrayList<>();
-        for (String database : unlistedDatabases(access)) {
+        Set<String> databases = unlistedDatabases(access);
+        databases.addAll(access.openForEveryone);
+        for (String database : databases) {
             if (database.matches("(?i)test(_.*)?")) {
                 advice += "Often every account can use the database " + database + ", also a new one.\n"
                         + "So move real data out of it.\n";
             } else {
-                others.add(database);
+                (access.openForEveryone.contains(database) ? open : others).add(database);
             }
+        }
+        if (!open.isEmpty()) {
+            advice += open.contains("*") ? "Some rights on the whole server are for every account, also a new one.\n"
+                    : "Some rights on these databases are for every account, also a new one: "
+                            + String.join(", ", open) + ".\n";
+            advice += "MariaDB calls that PUBLIC. Ask someone who knows databases if everyone really needs that.\n";
         }
         if (!others.isEmpty()) {
             advice += "Some rights on these databases are not on the account's own list: "

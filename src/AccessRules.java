@@ -25,6 +25,9 @@ public class AccessRules {
     private static final Set<String> BORROW_RIGHTS = Set.of(
             "ROLE_ADMIN", "SET_ANY_DEFINER", "SET_USER_ID", "SET USER");
 
+    // MariaDB can give rights to everyone at once. The report shows that as if it is an account with this name.
+    static final String EVERYONE = "'PUBLIC'@''";
+
     /** The risks of rights on the whole server. Check 2 and the AI check both use this. */
     static Risks findServerRisks(Set<String> server, boolean canShareRights) {
         List<String> dangers = new ArrayList<>();
@@ -82,6 +85,15 @@ public class AccessRules {
         String level = dangers.isEmpty() ? "WARNING" : "DANGER";
         List<String> all = new ArrayList<>(dangers);
         all.addAll(warnings);
+        if (account.equals(EVERYONE)) {
+            return new Finding(level, account,
+                    "This is not an account. It means everyone. So every account can do this, also a new one:\n- "
+                            + String.join("\n- ", all),
+                    "If someone steals any login, even that of a small app, they can do this too.",
+                    "Ask someone who knows databases if everyone really needs this, and to remove it if not.\n"
+                            + "This shows them exactly what everyone may do, and changes nothing:",
+                    "SHOW GRANTS FOR PUBLIC;");
+        }
         String why = dangers.isEmpty()
                 ? "If someone steals this login, they can do this too."
                 : "A stolen login could take over or damage the whole server.";
