@@ -21,7 +21,11 @@ jobs:
         computer: ${{ fromJSON(inputs.computers == 'Mac' && '["macos-latest"]'
           || inputs.computers == 'All' && '["ubuntu-latest", "ubuntu-24.04", "windows-latest", "macos-latest"]'
           || '["ubuntu-latest", "ubuntu-24.04", "windows-latest"]') }}
-    name: ${{ matrix.computer }}
+        database: [MySQL, MariaDB]
+        exclude:
+          - computer: windows-latest # it only has MySQL
+            database: MariaDB
+    name: ${{ matrix.computer }}, ${{ matrix.database }}
     runs-on: ${{ matrix.computer }}
     timeout-minutes: 10 # a test that hangs must not use up the free minutes
     defaults:
@@ -46,9 +50,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       - name: Test it with a practice database
+        env:
+          DATABASE: ${{ matrix.database }}
         run: |
           # ---- 1. A practice database. It only exists on this computer, and only for a few minutes. ----
-          if [ $RUNNER_OS = Linux ]; then
+          # Both programs have the same commands, but with another name.
+          [ $DATABASE = MySQL ] && client=mysql || client=mariadb
+          if [ $DATABASE = MariaDB ]; then
+            if [ $RUNNER_OS = Linux ]; then
+              # MySQL is already on this computer. Replace it with the MariaDB that belongs to this Linux.
+              # Every part of MySQL needs mysql-common, so they all go away together.
+              export DEBIAN_FRONTEND=noninteractive
+              sudo -E apt-get purge --quiet --yes mysql-common > /dev/null
+              sudo rm -rf /var/lib/mysql /etc/mysql
+              sudo -E apt-get update --quiet > /dev/null
+              sudo -E apt-get install --quiet --yes mariadb-server > /dev/null
+              admin="sudo mariadb"
+            else
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet mariadb
+              PATH="$(brew --prefix)/opt/mariadb/bin:$PATH"
+              brew services start mariadb
+              trap "brew services stop mariadb || true" EXIT # at the end, also after an error
+              admin=mariadb
+            fi
+            # At first root has no password, and only the computer itself can use it. The tool needs a password.
+            for i in {1..60}; do $admin --execute="SELECT VERSION()" && break; sleep 1; done
+            $admin --table --execute="SELECT user, host, plugin, authentication_string FROM mysql.user;
+              SELECT host, db, user FROM mysql.db; SELECT @@version_comment, @@datadir, @@basedir, @@bind_address"
+            $admin --execute="ALTER USER root@localhost IDENTIFIED BY 'root'"
+            export MYSQL_PWD=root
+          elif [ $RUNNER_OS = Linux ]; then
             # MySQL is already on this computer, and the password of root is root.
             sudo systemctl start mysql.service
             export MYSQL_PWD=root
@@ -62,11 +93,11 @@ jobs:
             mysqld --no-defaults --datadir="$RUNNER_TEMP/db" --bind-address=127.0.0.1 > "$RUNNER_TEMP/db.txt" 2>&1 &
             trap "mysqladmin --user=root shutdown || true" EXIT # at the end, also after an error
           fi
-          for i in {1..60}; do mysql --user=root --execute="SELECT VERSION()" && break; sleep 1; done
+          for i in {1..60}; do $client --user=root --execute="SELECT VERSION()" && break; sleep 1; done
 
           # Capital letters, an accent and Chinese letters, because not every computer treats those the same.
           password="Practice-$RANDOM$RANDOM$RANDOM"
-          mysql --user=root --default-character-set=utf8mb4 <<SQL
+          $client --user=root --default-character-set=utf8mb4 <<SQL
             CREATE DATABASE Practice_Shop;
             CREATE TABLE Practice_Shop.Bookings (id INT PRIMARY KEY);
             CREATE TABLE Practice_Shop.Café (id INT PRIMARY KEY);
@@ -148,9 +179,13 @@ jobs:
           # ---- 3. The tests, with the file that people download ----
           # A normal window on Windows cannot show Chinese letters. Then the tool should say that it leaves a table out.
           [ $RUNNER_OS = Windows ] && letters="Not in the list: 1 table" || letters="Practice_Shop.商品"
-          # Ubuntu makes its own admin account for the database. The tool should not call that a danger.
-          [ $RUNNER_OS = Linux ] && normal="[INFO] debian-sys-maint" || normal="[INFO] root"
-          printf '**%s**\n\n' "${{ matrix.computer }}" >> "$GITHUB_STEP_SUMMARY"
+          # Linux and MariaDB make their own admin account for the database. The tool should not call that a danger.
+          normal="[INFO] root"
+          [ $RUNNER_OS = Linux ] && normal="[INFO] debian-sys-maint"
+          [ $DATABASE = MariaDB ] && normal="[INFO] mysql"
+          [ $DATABASE = MariaDB ] && [ $RUNNER_OS = macOS ] && normal="[INFO] $USER"
+          version=$($client --user=root --batch --skip-column-names --execute="SELECT VERSION()")
+          printf '**%s, %s**\n\n' "${{ matrix.computer }}" "$DATABASE $version" >> "$GITHUB_STEP_SUMMARY"
           cd "my downloads"
           for version in 17 21 25; do
             use_java $version
@@ -167,11 +202,11 @@ jobs:
 
             # The tool also wrote commands for a safer login. Use them, and then check that login.
             tr -d '\r' < screen | grep -E "^(CREATE USER|GRANT SELECT ON) " > commands.sql
-            sed "s/your-new-password/New-$password/" commands.sql | mysql --user=root --default-character-set=utf8mb4
+            sed "s/your-new-password/New-$password/" commands.sql | $client --user=root --default-character-set=utf8mb4
             start_with_person "Host [localhost]:" "" "Port [3306]:" "" \
               "User (press Enter" ai_reader "Password (hidden" "New-$password" "or press Enter to stop:" ""
             check "the safer login that the tool made" 0 "[INFO] Your AI can only read 2 tables."
-            mysql --user=root --execute="DROP USER ai_reader@localhost"
+            $client --user=root --execute="DROP USER ai_reader@localhost"
 
             start_with_person "Host [localhost]:" "" "Port [3306]:" "" \
               "User (press Enter" ai_app "Password (hidden" "Wrong-$password"

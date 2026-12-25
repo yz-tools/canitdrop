@@ -1,0 +1,64 @@
+# Tests the tool with several versions of MariaDB, on Linux computers of GitHub.
+# To start it: open the Actions tab of this page, click "Test MariaDB" on the left, and then "Run workflow".
+name: Test MariaDB
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read # the tests can read this page, and change nothing
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false # a problem with one version does not stop the others
+      matrix:
+        version: ["10.6", "10.11", "11.4", "11.8", "12.3", "13.1"]
+    name: MariaDB ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10 # a test that hangs must not use up the free minutes
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, made by GitHub
+        with:
+          persist-credentials: false
+
+      - name: Test it with many practice accounts
+        run: |
+          # ---- 1. Two practice databases, one for each test. They only exist here, and only for a few minutes. ----
+          # Each one is a new installation, the way MariaDB makes it on Linux.
+          # At first only the computer itself can use the account root. This gives it a password.
+          export PRACTICE_ROOT_PASSWORD="Practice-$RANDOM$RANDOM$RANDOM"
+          for port in 3311 3312; do
+            docker run --detach --name practice-$port --network host --add-host another-computer:127.0.0.2 \
+              --entrypoint bash mariadb:${{ matrix.version }} -c "mariadb-install-db --user=mysql &&
+              exec mariadbd --user=mysql --port=$port --bind-address=127.0.0.1 --skip-name-resolve=0"
+          done
+          for port in 3311 3312; do
+            for i in {1..60}; do
+              docker exec practice-$port mariadb --execute="SELECT VERSION()" > /dev/null 2>&1 && break
+              sleep 1
+            done
+            docker exec practice-$port mariadb --execute="ALTER USER root@localhost IDENTIFIED BY '$PRACTICE_ROOT_PASSWORD'" ||
+              { docker logs practice-$port; exit 1; }
+          done
+
+          # ---- 2. Make the tool and the tests from the code on this page ----
+          java MakeOneFile.java
+          mkdir classes
+          javac -cp canitdrop.jar -d classes test/*.java
+
+          # ---- 3. Both tests at the same time ----
+          java -cp canitdrop.jar:classes OtherAccountsTest 3311 test/other-accounts.txt > other.txt 2>&1 &
+          java -cp canitdrop.jar:classes AiLoginTest 3312 test/practice-accounts.txt > ai.txt 2>&1 || true
+          wait || true
+          for test in other ai; do
+            echo "::group::$test: $(tail -1 $test.txt)"
+            cat $test.txt
+            echo "::endgroup::"
+            echo "- $test: $(tail -1 $test.txt)" >> "$GITHUB_STEP_SUMMARY"
+          done
+          [ "$(cat other.txt ai.txt | grep -c "^ALL RIGHT")" = 2 ]
