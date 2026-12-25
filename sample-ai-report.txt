@@ -1,0 +1,77 @@
+(Sample report. The shop and its accounts are made up.)
+
+(First run: the AI uses the login of the shop's website. The owner asks for a safe account.)
+
+What your AI can do with this login
+-----------------------------------
+[DANGER] Your AI can change and delete data.
+
+  Account: orders_app
+  Login:   from any computer (written as %)
+  It can:  - read, add, change and delete data in the whole database shop
+  Why:     An AI can make mistakes or be tricked. Your data could be changed or lost.
+  Fix:     Give your AI its own account that can only read the tables it needs.
+           If it must change data, allow that on a few tables only, and keep a backup.
+           Then run this tool again with the new account.
+           Before you change this account, look for its name in the settings of your website and apps.
+           Someone who knows databases can help.
+           This shows them exactly what the account may do, and changes nothing:
+           > SHOW GRANTS FOR 'orders_app'@'%';
+
+A safe account for your AI
+--------------------------
+The tool can write commands for a new account that can only read the tables you choose.
+It only shows them. Nothing changes until someone uses them.
+
+Which tables may your AI read? Leave out private data, such as customer details.
+   1  shop.customers
+   2  shop.orders
+   3  shop.price_list
+   4  shop.products
+Type the numbers with a comma between them, or press Enter to skip: 2,4
+Name for the new account [ai_reader]:
+
+These commands make the account. They belong together, so copy them all:
+
+CREATE USER 'ai_reader'@'localhost' IDENTIFIED BY 'your-new-password';
+GRANT SELECT ON `shop`.`orders` TO 'ai_reader'@'localhost';
+GRANT SELECT ON `shop`.`products` TO 'ai_reader'@'localhost';
+
+1. Change your-new-password to a strong new password. Use only letters, numbers, - and _ in it.
+2. Use the commands with an admin login, such as root. The end of this report says where.
+   Do you see an error? Then stop, unless it is #1046 (that one does no harm).
+   If it is about CREATE USER, the name may be taken. Then run this tool again with another name.
+3. Put the new name and password in your AI's settings. Leave the old account as it is,
+   because your website or an app may still use it.
+4. Run this tool again with the new login. It should say:
+   Your AI can only read 2 tables.
+The new account only works from this computer (written as localhost).
+
+Also check the other accounts? That needs an admin login, such as root.
+Type y for yes, or press Enter to stop:
+
+What to do now
+--------------
+1. Start with DANGER, then WARNING, then the rest.
+2. Not sure? Then change nothing yourself. Show this report to the person who looks after
+   your database, such as the one who made your website, or the company that hosts it.
+   Only show it to people you trust, because it shows your weak spots.
+3. Want to do it yourself? Lines that start with > are commands for the database.
+   Use them in the program where you look at your database. For example, in phpMyAdmin
+   (XAMPP has it): click SQL, paste the command without the >, check it, and press Go.
+   It may show "#1046 No database selected". Ignore that: the command still worked.
+   No program like that? Then ask for help, as in step 2.
+
+(The owner used the three commands with an admin login and a new password.)
+
+(Second run: the AI has its own new account. It can only read two tables.)
+
+What your AI can do with this login
+-----------------------------------
+[INFO] Your AI can only read 2 tables.
+
+  Account: ai_reader
+  Login:   from the same computer as the database (written as localhost)
+  It can:  - read data in 2 tables of the database shop: orders, products
+  Why:     The tool found no way for it to change data. But it could show what it reads to the wrong person.
+  Tip:     Check that nothing private is stored there, such as customer details.
