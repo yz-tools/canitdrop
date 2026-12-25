@@ -6,8 +6,9 @@ import java.util.Set;
 /** The rules for check 2: how risky is the access that one account has? */
 public class AccessRules {
 
-    /** What one account may do: rights on the whole server, and rights on each database. */
-    public record Access(Set<String> serverRights, boolean canShareRights, Map<String, Set<String>> databaseRights) {
+    /** What one account may do: rights on the whole server, and rights on each database. Its roles count too. */
+    public record Access(Set<String> serverRights, boolean canShareRights, Map<String, Set<String>> databaseRights,
+                         List<String> roles) {
     }
 
     /** What an account can do, in plain words, sorted by how serious it is. */
@@ -94,6 +95,10 @@ public class AccessRules {
                             + "This shows them exactly what everyone may do, and changes nothing:",
                     "SHOW GRANTS FOR PUBLIC;");
         }
+        String command = "SHOW GRANTS FOR " + account + ";";
+        for (String role : access.roles()) {
+            command += " SHOW GRANTS FOR " + role + ";";
+        }
         String why = dangers.isEmpty()
                 ? "If someone steals this login, they can do this too."
                 : "A stolen login could take over or damage the whole server.";
@@ -104,7 +109,7 @@ public class AccessRules {
                         + Finding.HOW_TO_FIND_OUT + "\n"
                         + "If it does not need this, ask someone who knows databases to remove that access.\n"
                         + Finding.SHOWS_ACCESS,
-                "SHOW GRANTS FOR " + account + ";");
+                command);
     }
 
     /**

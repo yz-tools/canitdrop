@@ -23,6 +23,9 @@ public class AiAccess {
     final Set<String> openForEveryone = new TreeSet<>();    // the databases with such rights, or * for the whole server
     final Set<String> rolesOfEveryone = new TreeSet<>();
 
+    // MySQL has a setting for that. It gives these roles to every account, also to a new one.
+    String mandatoryRoles = "";
+
     // The tables that the AI can see now. The ones of the database program itself are left out.
     final Set<Place> tables = new TreeSet<>(Comparator.comparing(Place::database).thenComparing(Place::table));
 

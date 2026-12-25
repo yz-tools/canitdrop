@@ -26,7 +26,7 @@ public class MySqlAiCheck {
     private static final Set<String> TABLE_RIGHTS = Set.of("SELECT", "INSERT", "UPDATE", "DELETE", "DROP", "ALTER",
             "CREATE", "INDEX", "REFERENCES", "TRIGGER", "CREATE VIEW", "SHOW VIEW", "DELETE HISTORY", "GRANT OPTION");
     private static final Set<String> PROGRAM_RIGHTS = Set.of(
-            "EXECUTE", "CREATE ROUTINE", "ALTER ROUTINE", "SHOW CREATE ROUTINE");
+            "EXECUTE", "CREATE ROUTINE", "ALTER ROUTINE", "SHOW CREATE ROUTINE", "SHOW_ROUTINE");
 
     // These two hold facts about the database itself, and none of your data.
     private static final String NOT_BUILT_IN =
@@ -47,6 +47,7 @@ public class MySqlAiCheck {
                 row -> names.addAll(List.of(row.getString(1), row.getString(2))));
         AiAccess access = new AiAccess(
                 userOf(names.get(0)), hostOf(names.get(0)), userOf(names.get(1)), hostOf(names.get(1)));
+        access.mandatoryRoles = readMandatoryRoles(connection);
         addRights(connection, access);
 
         // A role is a group of rights that the AI can switch on by itself, so the tool tries every role.
@@ -61,6 +62,17 @@ public class MySqlAiCheck {
             addRights(connection, access);
         }
         return access;
+    }
+
+    /** MySQL 8 has a setting with roles that every account gets. Returns "" if there are none. */
+    static String readMandatoryRoles(Connection connection) {
+        StringBuilder roles = new StringBuilder();
+        try {
+            ask(connection, "SELECT @@mandatory_roles", row -> roles.append(row.getString(1)));
+        } catch (SQLException e) {
+            // MariaDB and older versions of MySQL do not have this setting.
+        }
+        return roles.toString();
     }
 
     /** Adds everything this login may do at this moment. */

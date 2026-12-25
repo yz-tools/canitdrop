@@ -100,9 +100,20 @@ public class MySqlChecks implements DatabaseChecks {
             });
         }
 
+        // An account can also use a login method that this database does not have, or that is off. For example
+        // mysql_native_password, after an update to MySQL 9. Then nobody can log in to it.
+        Set<String> methods = new HashSet<>(Set.of(""));
+        MySqlAiCheck.ask(connection, "SELECT plugin_name FROM information_schema.plugins"
+                + " WHERE plugin_type = 'AUTHENTICATION' AND plugin_status = 'ACTIVE'",
+                row -> methods.add(row.getString(1).toLowerCase()));
+
         Map<String, Finding> findings = new LinkedHashMap<>();
         for (String question : questions) {
             MySqlAiCheck.ask(connection, question, row -> {
+                String method = row.getString("plugin");
+                if (method != null && !methods.contains(method.toLowerCase())) {
+                    return;
+                }
                 Finding finding = judge(row.getString("user"), row.getString("host"), row.getString("plugin"),
                         row.getString("authentication_string"));
                 if (finding != null) {
@@ -227,41 +238,62 @@ public class MySqlChecks implements DatabaseChecks {
         accounts.addAll(databaseRights.keySet());
         accounts.removeAll(cannotLogIn);
 
+        String rolesOfEveryone = MySqlAiCheck.readMandatoryRoles(connection);
         Map<String, AccessRules.Access> result = new TreeMap<>();
         for (String account : accounts) {
-            result.put(account, new AccessRules.Access(
+            AccessRules.Access access = new AccessRules.Access(
                     serverRights.getOrDefault(account, Set.of()),
                     canShare.contains(account),
-                    databaseRights.getOrDefault(account, Map.of())));
+                    databaseRights.getOrDefault(account, Map.of()), List.of());
+            try {
+                AccessRules.Access withRoles = readGrants(connection, quoteGrantee(account), rolesOfEveryone);
+                result.put(account, withRoles.roles().isEmpty() ? access : withRoles);
+            } catch (SQLException e) {
+                result.put(account, access); // these rights are still there, but the account itself is gone
+            }
         }
         return result;
     }
 
     /**
-     * MariaDB 10.11 and newer can give rights to everyone at once. It calls that PUBLIC, and keeps it like a role.
-     * The lists above leave out most of these rights.
+     * Reads the rights of one account, with those of its roles. A role is a group of rights that the account can
+     * switch on. The lists above leave those out. A role can also hold other roles, so go on until all are read.
      */
-    private static AccessRules.Access readRightsOfEveryone(Connection connection) throws SQLException {
-        AiAccess everyone = new AiAccess("", "", "", "");
+    private static AccessRules.Access readGrants(Connection connection, String account, String rolesOfEveryone)
+            throws SQLException {
+        AiAccess access = new AiAccess("", "", "", "");
         // Check 2 only looks at the whole server, and at the database with the accounts.
         List<Place> tables = List.of(new Place("mysql", "user", null, false));
-        if (hasColumn(connection, "user", "is_role")) {
-            List<String> found = new ArrayList<>();
-            MySqlAiCheck.ask(connection, "SELECT user FROM mysql.user WHERE user = 'PUBLIC' AND BINARY is_role = 'Y'",
-                    row -> found.add(row.getString(1)));
-            if (!found.isEmpty()) {
-                MySqlAiCheck.ask(connection, "SHOW GRANTS FOR PUBLIC",
-                        row -> GrantLine.addTo(everyone, row.getString(1), tables));
-            }
+        if (!rolesOfEveryone.isEmpty()) {
+            // The setting is a list of roles, just like in a line of SHOW GRANTS.
+            GrantLine.addTo(access, "GRANT " + rolesOfEveryone + " TO " + account, tables);
+        }
+        List<String> toRead = new ArrayList<>(List.of(account));
+        toRead.addAll(access.roles);
+        for (int i = 0; i < toRead.size(); i++) {
+            MySqlAiCheck.ask(connection, "SHOW GRANTS FOR " + toRead.get(i),
+                    row -> GrantLine.addTo(access, row.getString(1), tables));
+            access.roles.stream().filter(role -> !toRead.contains(role)).forEach(toRead::add);
         }
         Map<String, Set<String>> databaseRights = new TreeMap<>();
-        everyone.places.forEach((place, rights) -> {
+        access.places.forEach((place, rights) -> {
             if (place.isWholeDatabase()) {
                 databaseRights.put(place.database(), rights);
             }
         });
-        return new AccessRules.Access(
-                everyone.serverRights, everyone.serverRights.contains("GRANT OPTION"), databaseRights);
+        return new AccessRules.Access(access.serverRights, access.serverRights.contains("GRANT OPTION"),
+                databaseRights, List.copyOf(access.roles));
+    }
+
+    /** MariaDB 10.11 and newer can give rights to everyone at once. It calls that PUBLIC, and keeps it like a role. */
+    private static AccessRules.Access readRightsOfEveryone(Connection connection) throws SQLException {
+        List<String> found = new ArrayList<>();
+        if (hasColumn(connection, "user", "is_role")) {
+            MySqlAiCheck.ask(connection, "SELECT user FROM mysql.user WHERE user = 'PUBLIC' AND BINARY is_role = 'Y'",
+                    row -> found.add(row.getString(1)));
+        }
+        return found.isEmpty() ? new AccessRules.Access(Set.of(), false, Map.of(), List.of())
+                : readGrants(connection, "PUBLIC", "");
     }
 
     @Override

@@ -19,7 +19,7 @@ public class AiAccountRules {
     private static final Set<String> KNOWN_RIGHTS = Set.of(
             "SELECT", "INSERT", "UPDATE", "DELETE", "DROP", "ALTER",
             "SUPER", "CREATE USER", "FILE", "PROCESS", "SHUTDOWN",
-            "USAGE", "SHOW DATABASES", "SHOW VIEW", "SHOW CREATE ROUTINE", "CREATE TEMPORARY TABLES");
+            "USAGE", "SHOW DATABASES", "SHOW VIEW", "SHOW CREATE ROUTINE", "SHOW_ROUTINE", "CREATE TEMPORARY TABLES");
 
     /** Always gives an answer, because "no problems found" would promise too much. */
     static Answer judge(AiAccess access) {
@@ -196,6 +196,10 @@ public class AiAccountRules {
                     : "Some rights on these databases are for every account, also a new one: "
                             + String.join(", ", open) + ".\n";
             advice += "MariaDB calls that PUBLIC. Ask someone who knows databases if everyone really needs that.\n";
+        }
+        if (!access.mandatoryRoles.isEmpty()) {
+            advice += "Every account has these roles, also a new one: " + access.mandatoryRoles + "\n"
+                    + "MySQL calls them mandatory. Ask someone who knows databases if everyone really needs them.\n";
         }
         if (!others.isEmpty()) {
             advice += "Some rights on these databases are not on the account's own list: "
