@@ -75,8 +75,6 @@ jobs:
             fi
             # At first root has no password, and only the computer itself can use it. The tool needs a password.
             for i in {1..60}; do $admin --execute="SELECT VERSION()" && break; sleep 1; done
-            $admin --table --execute="SELECT user, host, plugin, authentication_string FROM mysql.user;
-              SELECT host, db, user FROM mysql.db; SELECT @@version_comment, @@datadir, @@basedir, @@bind_address"
             $admin --execute="ALTER USER root@localhost IDENTIFIED BY 'root'"
             export MYSQL_PWD=root
           elif [ $RUNNER_OS = Linux ]; then
