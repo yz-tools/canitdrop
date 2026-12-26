@@ -97,6 +97,12 @@ Some admin accounts belong to the system itself, such as `debian-sys-maint` on U
 
 Tell me under [Issues](../../issues), with the version from the first line on your screen. Do not put a password or your own report there, because everyone can read it.
 
+Did the tool tell you something new? Please answer [this question](../../issues/1) with 👍 or 👎.
+
+Did you find a security hole in the tool? Please [tell me in private](../../security/advisories/new), so that nobody can use it before I repair it.
+
+You need a GitHub account for all of this.
+
 ## Make the file yourself
 
 You need a JDK, version 17 or newer. Type this in the folder of the code:
