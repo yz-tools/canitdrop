@@ -1,8 +1,10 @@
+<img src="logo.png" width="120" alt="Logo: a database with the face of a robot">
+
 # Can It Drop?
 
 **What could your AI do to your database?** This small free tool tells you in one line.
 
-You gave an AI a login for your database, so it can answer questions about your data. Could it also change or delete that data? This tool logs in the way your AI does, looks at what the login may do, and tells you. It changes nothing.
+You gave an AI a login for your database, for example through an MCP server (a program that connects the two), so it can answer questions about your data. Could it also change or delete that data? This tool logs in the way your AI does, looks at what the login may do, and tells you. It changes nothing.
 
 ```
 What your AI can do with this login
@@ -12,7 +14,9 @@ What your AI can do with this login
 
 Is that too much? Then the tool can write the commands for a safer login, one that can only read the tables you choose.
 
-It works with MySQL and MariaDB. XAMPP has MariaDB inside, so it works there too. (DROP is the database command that deletes a whole table.)
+Is your AI already set to read-only? Check the login too. In 2026, people reported commands that got past such a setting ([one report](https://github.com/benborla/mcp-server-mysql/issues/168)). A login that can only read is safer, because then the database itself says no.
+
+The tool works with MySQL and MariaDB. XAMPP has MariaDB inside, so it works there too. (DROP is the database command that deletes a whole table.)
 
 ## What you need
 
