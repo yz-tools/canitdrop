@@ -64,8 +64,9 @@ It asks for a database password, so that is a fair question.
 - It only connects to the database that you type.
 - It does not save your password, and it does not write any files.
 - It does not change your data. It uses a read-only connection, and only asks the database what the login may do.
-- The connection is encrypted if your database offers that.
+- The connection is encrypted if your database offers that. But the tool does not check the certificate, so it cannot tell if another computer pretends to be your database. If your database is on another computer, only use the tool in a network that you trust.
 - You can read all the code on this page, and the tests too.
+- The MariaDB Foundation has it on its list of tools, the [MariaDB Server Ecosystem Hub](https://ecohub.mariadb.org/ai-application-development/can-it-drop). That is a list, not a security check.
 
 ## What it can miss
 
